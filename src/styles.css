@@ -141,6 +141,10 @@ select { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; p
 .photo { position: relative; padding: 0; background: #dfe5ee; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: block; width: 100%; }
 .photo img { display: block; width: 100%; height: auto; }
 .zoom { position: absolute; right: 10px; bottom: 10px; background: rgba(31, 42, 55, .88); color: #fff; border-radius: 8px; padding: 4px 10px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.detail-grid.photo-zoomed { grid-template-columns: minmax(0, 1.15fr) minmax(360px, 1fr); max-width: none; }
+.photo-inline { display: flex; flex-direction: column; gap: 8px; }
+.photo-inline-close { align-self: flex-end; }
+.photo-inline .zoom-box { height: calc(100vh - 330px); min-height: 320px; }
 .photo-note { margin: 0; font-size: 14px; color: var(--ink-2); }
 
 .form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

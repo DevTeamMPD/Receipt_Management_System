@@ -140,6 +140,7 @@ export default function App() {
   const [saves, setSaves] = useState({});
   const [toast, setToast] = useState('');
   const [dialog, setDialog] = useState(null);
+  const [photoZoom, setPhotoZoom] = useState(false);
   const [newId, setNewId] = useState(null);
   const [mobileView, setMobileView] = useState('list');
   const [phone, setPhone] = useState(readPhone);
@@ -452,12 +453,17 @@ export default function App() {
             </div>
 
             <div className="detail-scroll">
-              <div className="detail-grid">
+              <div className={`detail-grid${photoZoom && current.imageUrl ? ' photo-zoomed' : ''}`}>
                 <div className="photo-card">
-                  {current.imageUrl
-                    ? <button className="photo" aria-label={`ขยายรูปใบสั่งซื้อ ${current.code}`} onClick={() => setDialog({ type: 'image' })}>
+                  {current.imageUrl && photoZoom
+                    ? <div className="photo-inline">
+                      <button type="button" className="btn outline photo-inline-close" onClick={() => setPhotoZoom(false)}><X size={18} aria-hidden="true" />ย่อรูปกลับ</button>
+                      <ImageViewer key={current.id} src={current.imageUrl} alt={`ภาพใบสั่งซื้อ ${current.code}`} />
+                    </div>
+                    : current.imageUrl
+                    ? <button className="photo" aria-label={`ขยายรูปใบสั่งซื้อ ${current.code}`} onClick={() => setPhotoZoom(true)}>
                       <img src={current.imageUrl} alt={`รูปใบสั่งซื้อ ${current.code}`} onError={() => refresh()} />
-                      <span className="zoom"><Maximize2 size={16} aria-hidden="true" />คลิกเพื่อขยาย/ซูม</span>
+                      <span className="zoom"><Maximize2 size={16} aria-hidden="true" />คลิกเพื่อซูมข้างฟอร์ม</span>
                     </button>
                     : <div className="photo no-photo"><FileText size={28} aria-hidden="true" />ไม่มีรูป</div>}
                   <p className="photo-note">รูปต้นฉบับที่อัปโหลด (ย่อขนาดและลบข้อมูล EXIF แล้ว)</p>
