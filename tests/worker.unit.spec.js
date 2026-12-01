@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { ANON, NOW, URL_, fakeSupabase, makeRow } from './helpers/fakeSupabase.js';
-import { buildJstOrder, claimNext, createQueue, heartbeat, loadSalesperson, peekNext, recoverStale, report, setStep, LostClaimError } from '../worker/src/queue.js';
+import { buildJstOrder, claimNext, createQueue, heartbeat, loadSalesperson, peekNext, recoverStale, release, report, setStep, LostClaimError } from '../worker/src/queue.js';
 
 const env = { SUPABASE_URL: URL_, SUPABASE_ANON_KEY: ANON, JST_BOT_EMAIL: 'bot@example.com', JST_BOT_PASSWORD: 'pw' };
 const MIN = 60_000;
@@ -42,8 +42,8 @@ test('peek shows the next order without claiming it', async () => {
 
 test('a stale running order before submitting is requeued with one more attempt', async () => {
   const { q, add } = await setup();
-  const stale = add({ jst_status: 'running', jst_step: 'items', jst_started_at: at(-11 * MIN), jst_attempts: 0 });
-  const fresh = add({ jst_status: 'running', jst_step: 'items', jst_started_at: at(-2 * MIN) });
+  const stale = add({ jst_status: 'running', jst_step: 'items', jst_started_at: at(-11 * MIN), updated_at: at(-11 * MIN), jst_attempts: 0 });
+  const fresh = add({ jst_status: 'running', jst_step: 'items', jst_started_at: at(-2 * MIN), updated_at: at(-2 * MIN) });
   expect(await recoverStale(q)).toEqual({ requeued: 1, manual: 0 });
   expect(stale).toMatchObject({ jst_status: 'queued', jst_attempts: 1, jst_step: null, jst_started_at: null });
   expect(stale.jst_error).toContain('items');
@@ -52,7 +52,7 @@ test('a stale running order before submitting is requeued with one more attempt'
 
 test('a stale running order past submitting becomes manual_required and is never requeued', async () => {
   const { q, add } = await setup();
-  const r = add({ jst_status: 'running', jst_step: 'submitting', jst_started_at: at(-11 * MIN) });
+  const r = add({ jst_status: 'running', jst_step: 'submitting', jst_started_at: at(-11 * MIN), updated_at: at(-11 * MIN) });
   expect(await recoverStale(q)).toEqual({ requeued: 0, manual: 1 });
   expect(r).toMatchObject({ jst_status: 'manual_required', jst_step: 'submitting' });
   expect(r.jst_error).toBe(`บอทหยุดระหว่างกดยืนยันใน JST — ตรวจใน JST โดยค้นหมายเหตุ ${r.code} ก่อน`);
@@ -156,7 +156,7 @@ test('events written by the worker contain no customer data', async () => {
 
 // ---- รอบการทำงานของบอท (ไม่เปิดเบราว์เซอร์จริง: ฉีด enterOrder/getPage ปลอมเข้าไป)
 import { runOnce, isMorningJobRunning } from '../worker/src/main.js';
-import { JstError } from '../worker/src/jstPos.js';
+import { JstError, SessionLostError } from '../worker/src/jstPos.js';
 
 async function loop(over = {}) {
   const s = await setup();
@@ -218,11 +218,13 @@ test('an unexpected error before submitting is retried later', async () => {
   expect(r.jst_error).toBe('ขัดข้องระหว่างขั้น customer (Error) — บอทจะลองใหม่');
 });
 
-test('a JST login failure claims nothing', async () => {
-  const { add, deps } = await loop({ getPage: async () => { throw new Error('login failed'); } });
+test('a JST login failure claims nothing and does not report the bot online', async () => {
+  const { sb, add, deps } = await loop({ getPage: async () => { throw new Error('login failed'); } });
+  sb.db.receipt_settings = [];
   const r = add();
-  expect(await runOnce(deps)).toBe('failed');
+  expect(await runOnce(deps)).toBe('login_failed');
   expect(r.jst_status).toBe('queued');
+  expect(sb.db.receipt_settings).toEqual([]);
 });
 
 test('dry run never writes to the queue', async () => {
@@ -238,4 +240,60 @@ test('isMorningJobRunning reads the scheduled task status', async () => {
   expect(await isMorningJobRunning({ exec: exec('"\JST_DailyDownload","N/A","Running"\r\n') })).toBe(true);
   expect(await isMorningJobRunning({ exec: exec('"\JST_DailyDownload","12/2/2026 6:00:00 AM","Ready"\r\n') })).toBe(false);
   expect(await isMorningJobRunning({ exec: async () => { throw new Error('task not found'); } })).toBe(false);
+});
+
+// ---- จากการตรวจโค้ด: กันบอทสองตัว / เซสชันหลุด / ไม่ได้เลขออเดอร์
+test('a running order that is still moving is not treated as stale', async () => {
+  const { q, add } = await setup();
+  const busy = add({ jst_status: 'running', jst_step: 'shipping', jst_started_at: at(-30 * MIN), updated_at: at(-2 * MIN) });
+  expect(await recoverStale(q)).toEqual({ requeued: 0, manual: 0 });
+  expect(busy.jst_status).toBe('running');
+});
+
+test('a step or report from a superseded claim is refused', async () => {
+  const { q, add } = await setup();
+  const r = add();
+  const row = await claimNext(q);
+  r.jst_started_at = at(5 * MIN); // บอทอีกตัวหยิบใบนี้ไปใหม่แล้ว
+  await expect(setStep(q, row, 'submitting')).rejects.toBeInstanceOf(LostClaimError);
+  expect(await report(q, row, { ok: true, orderNo: 'SO-1', total: 1 })).toBe(false);
+  expect(r.jst_status).toBe('running');
+});
+
+test('release puts the order back in the queue without spending an attempt', async () => {
+  const { q, add } = await setup();
+  const r = add({ jst_attempts: 1 });
+  const row = await claimNext(q);
+  await setStep(q, row, 'shipping');
+  expect(await release(q, row, 'เซสชัน JST หลุด')).toBe(true);
+  expect(r).toMatchObject({ jst_status: 'queued', jst_attempts: 1, jst_step: null, jst_started_at: null, jst_error: 'เซสชัน JST หลุด' });
+});
+
+test('success without a JST order number is left for a person to check', async () => {
+  const { q, add } = await setup();
+  const r = add();
+  const row = await claimNext(q);
+  await setStep(q, row, 'submitting');
+  await report(q, row, { ok: true, orderNo: '', total: 5790 });
+  expect(r).toMatchObject({ jst_status: 'manual_required', jst_step: 'submitting', jst_total: 5790 });
+  expect(r.jst_error).toBe(`JST รับคำสั่งแล้วแต่บอทไม่ได้เลขออเดอร์ — ตรวจใน JST โดยค้นหมายเหตุ ${r.code} แล้วกด "ลงเองแล้ว"`);
+});
+
+test('a lost JST session puts the order back without spending an attempt', async () => {
+  const { add, deps } = await loop({ enterOrder: async (p, o, { onStep }) => { await onStep('shipping'); throw new SessionLostError(); } });
+  const r = add();
+  expect(await runOnce(deps)).toBe('session_lost');
+  expect(r).toMatchObject({ jst_status: 'queued', jst_attempts: 0, jst_step: null });
+});
+
+test('a failure keeps a screenshot named after the order', async () => {
+  const shots = [];
+  const { add, deps } = await loop({
+    getPage: async () => ({ screenshot: async o => { shots.push(o.path); } }),
+    enterOrder: async (p, o, { onStep }) => { await onStep('items'); throw new JstError('ไม่พบ SKU X1 ใน JST', { manual: true }); },
+  });
+  const r = add();
+  await runOnce(deps);
+  expect(shots).toHaveLength(1);
+  expect(shots[0]).toContain(`fail-${r.code}-`);
 });

@@ -6,6 +6,13 @@ export class JstError extends Error {
   constructor(message, { manual = false } = {}) { super(message); this.name = 'JstError'; this.manual = manual; }
 }
 
+// เซสชัน JST หลุด (ถูกพาไปหน้าล็อกอิน) ก่อนถึงขั้นกดยืนยัน — ไม่ใช่ความผิดของใบ: คืนเข้าคิวแล้วล็อกอินใหม่
+export class SessionLostError extends Error {
+  constructor() { super('เซสชัน JST หลุด — บอทจะล็อกอินใหม่แล้วลองอีกครั้ง'); this.name = 'SessionLostError'; }
+}
+const onLoginPage = page => page.url().includes('/Account/Login');
+function assertSession(page) { if (onLoginPage(page)) throw new SessionLostError(); }
+
 export async function loginJst(page, env) {
   if (!env.JST_USERNAME || !env.JST_PASSWORD) throw new Error('ยังไม่ได้ตั้ง JST_USERNAME / JST_PASSWORD ใน worker/.env');
   await page.goto(LOGIN_URL, { waitUntil: 'networkidle' });
@@ -43,7 +50,7 @@ export async function dismissPopups(page) {
 }
 
 export async function isLoggedIn(page) {
-  return !page.url().includes('/Account/Login') && page.url().startsWith('https://asia-web.jsterp.com');
+  return !onLoginPage(page) && page.url().startsWith('https://asia-web.jsterp.com');
 }
 
 // เมนูซ้าย → POS (เมนูย่อยซ่อนอยู่จนกว่าจะชี้เมาส์ — คลิกด้วย DOM ตรง ๆ) → คืน frame ของหน้า POS
@@ -54,7 +61,7 @@ export async function openPos(page) {
     (p.closest('li') || p).click();
     return true;
   });
-  if (!ok) throw new JstError('ไม่พบเมนู POS ใน JST (บัญชีนี้อาจไม่มีสิทธิ์ POS)', { manual: true });
+  if (!ok) { assertSession(page); throw new JstError('ไม่พบเมนู POS ใน JST (บัญชีนี้อาจไม่มีสิทธิ์ POS)', { manual: true }); }
   const frame = await waitForFrame(page, f => POS_FRAME.test(f.url()), 30_000);
   if (!frame) throw new JstError('เปิดหน้า POS ไม่สำเร็จ');
   await frame.waitForLoadState('domcontentloaded').catch(() => {});
@@ -112,15 +119,33 @@ async function cartQty(f) {
 const formInput = (f, label) => f.locator('span:visible', { hasText: new RegExp(`^\\s*${label}\\s*$`) }).first()
   .locator('xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " j-form-item ")][1]').locator('input:visible').first();
 
+// เลือกลูกค้าที่ชื่อตรงเป๊ะเท่านั้น (ชื่อคล้าย เช่น "…(สาขาขอนแก่น) 2" ห้ามโดน) — ไม่เจอ/เจอหลายราย = ให้คนจัดการ
+export async function clickExactCustomer(f, name) {
+  const want = name.replace(/\s+/g, ' ').trim();
+  const idx = await f.evaluate(w => [...document.querySelectorAll('td.j-table-td')]
+    .map((td, i) => (td.getBoundingClientRect().height > 0 && (td.innerText || '').replace(/\s+/g, ' ').trim() === w ? i : -1))
+    .filter(i => i >= 0), want);
+  if (!idx.length) throw new JstError(`ไม่พบลูกค้า JST ชื่อ "${name}" — ตั้งชื่อลูกค้า JST ของสาขาในหน้า "กลุ่ม LINE"`, { manual: true });
+  if (idx.length > 1) throw new JstError(`พบลูกค้า JST ชื่อ "${name}" มากกว่า 1 ราย`, { manual: true });
+  const cell = f.locator('td.j-table-td').nth(idx[0]);
+  if ((await cell.innerText()).replace(/\s+/g, ' ').trim() !== want) throw new JstError('รายชื่อลูกค้าใน JST เปลี่ยนระหว่างเลือก');
+  await cell.click();
+}
+
+// แถวในตะกร้ามีช่องจำนวน (input) — แถวรายการสินค้าทางซ้ายไม่มี · SKU ต้องเป็นรหัสทั้งตัว (ABC-1 ไม่นับ ABC-12)
+export async function cartHasSku(f, sku) {
+  return f.evaluate(code => {
+    const esc = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(^|[^A-Za-z0-9-])${esc}($|[^A-Za-z0-9-])`, 'i');
+    return [...document.querySelectorAll('tr')].some(r => r.getBoundingClientRect().height > 0 && r.querySelector('input') && re.test(r.innerText || ''));
+  }, sku);
+}
+
 async function pickCustomer(page, f, name) {
   await f.locator('#buyer_search').fill(name);
   await f.locator('button.search-btn:visible').first().click();
   await page.waitForTimeout(2500);
-  const hits = await f.evaluate(want => [...document.querySelectorAll('td.j-table-td')]
-    .filter(td => td.getBoundingClientRect().height > 0 && (td.innerText || '').replace(/\s+/g, ' ').trim() === want).length, name.replace(/\s+/g, ' ').trim());
-  if (!hits) throw new JstError(`ไม่พบลูกค้า JST ชื่อ "${name}" — ตั้งชื่อลูกค้า JST ของสาขาในหน้า "กลุ่ม LINE"`, { manual: true });
-  if (hits > 1) throw new JstError(`พบลูกค้า JST ชื่อ "${name}" มากกว่า 1 ราย`, { manual: true });
-  await f.locator('td.j-table-td:visible').filter({ hasText: name }).first().click();
+  await clickExactCustomer(f, name);
   await page.waitForTimeout(1000);
   await f.getByRole('button', { name: 'เลือกสินค้า', exact: true }).first().click();
   await f.locator('#goods_search').waitFor({ state: 'visible', timeout: 15_000 });
@@ -135,7 +160,10 @@ async function addSkus(page, f, skus) {
     const end = Date.now() + 10_000;
     for (;;) {
       await page.waitForTimeout(500);
-      if (await cartQty(f) === before + 1) break;
+      if (await cartQty(f) === before + 1) {
+        if (!(await cartHasSku(f, sku))) throw new JstError(`JST ใส่สินค้าอื่นแทน SKU ${sku} — ตรวจรหัสสินค้า`, { manual: true });
+        break;
+      }
       const err = await errorToast(page, f);
       if (/sku/i.test(err) || /ไม่พบ/.test(err)) throw new JstError(`ไม่พบ SKU ${sku} ใน JST`, { manual: true });
       if (Date.now() > end) throw new JstError(`ใส่ SKU ${sku} แล้วตะกร้าไม่เปลี่ยน`);
@@ -174,13 +202,15 @@ async function fillShipping(page, f, order) {
   await chooseSalesperson(page, f, order.salesperson);
   const addNote = f.getByRole('button', { name: 'เพิ่มหมายเหตุ' });
   if (await addNote.isVisible().catch(() => false)) { await addNote.click(); await page.waitForTimeout(600); }
-  await f.locator('textarea:visible:not(#rAddress)').first().fill(order.remark);
+  const note = f.locator('textarea:visible:not(#rAddress)');
+  if (await note.count() !== 1) throw new JstError('หาช่องหมายเหตุในหน้า JST ไม่เจอ');
+  await note.fill(order.remark);
   // ตรวจค่าที่กรอกอ่านกลับได้ตรง ก่อนถึงขั้นกดยืนยัน
   const regionNow = norm(await region.inputValue());
   for (const part of [order.region.province, order.region.district, order.region.subDistrict]) {
     if (!regionNow.includes(norm(part))) throw new JstError(`JST ไม่รับพื้นที่ "${order.region.province}/${order.region.district}/${order.region.subDistrict}"`, { manual: true });
   }
-  const checks = [[formInput(f, 'ชื่อผู้รับ'), order.receiver, 'ชื่อผู้รับ'], [f.locator('#rAddress'), order.addressLine, 'ที่อยู่'], [formInput(f, 'เบอร์โทรศัพท์'), order.phone, 'เบอร์โทร'], [formInput(f, 'รหัสไปรษณีย์'), order.postcode, 'รหัสไปรษณีย์']];
+  const checks = [[note, order.remark, 'หมายเหตุ'], [formInput(f, 'ชื่อผู้รับ'), order.receiver, 'ชื่อผู้รับ'], [f.locator('#rAddress'), order.addressLine, 'ที่อยู่'], [formInput(f, 'เบอร์โทรศัพท์'), order.phone, 'เบอร์โทร'], [formInput(f, 'รหัสไปรษณีย์'), order.postcode, 'รหัสไปรษณีย์']];
   for (const [loc, want, label] of checks) if (norm(await loc.inputValue()) !== norm(want)) throw new JstError(`ช่อง${label}ใน JST ไม่ตรงกับใบ`);
   if (!(await f.locator('[id="cbx_PayType_รอชำระเงิน"]').isChecked())) throw new JstError('ติ๊ก "รอชำระเงิน" ไม่สำเร็จ');
   return num(await formInput(f, 'ยอดรวมคำสั่งซื้อ').inputValue());
@@ -205,6 +235,7 @@ function orderNoFrom(json) {
 export async function enterOrder(page, order, { onStep, dryRun = false, shotPath = '', log = () => {} }) {
   if (!order.skus.length || order.skus.some(s => !s)) throw new JstError('ใบนี้มีรายการที่ไม่มี SKU', { manual: true });
   await page.goto(HOME_URL, { waitUntil: 'networkidle' }); // เริ่มหน้า POS ใหม่ทุกใบ (ตะกร้าว่าง)
+  assertSession(page);
   await dismissPopups(page);
   const f = await openPos(page);
   await f.locator('#buyer_search').waitFor({ state: 'visible', timeout: 20_000 });
@@ -226,6 +257,7 @@ export async function enterOrder(page, order, { onStep, dryRun = false, shotPath
     return { orderNo: '', total };
   }
 
+  assertSession(page); // ตรวจซ้ำก่อนเขียน submitting — หลุดก่อนจุดนี้ = ลองใหม่ได้อย่างปลอดภัย
   await onStep('submitting');
   const answers = [];
   const onResponse = async r => {

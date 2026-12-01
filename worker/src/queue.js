@@ -67,9 +67,11 @@ export async function heartbeat(ctx) {
   } catch (e) { console.warn('heartbeat failed', e.code || e.status); }
 }
 
-// เปลี่ยนสถานะใบที่บอทถืออยู่ (running) — 0 แถว = มีคนยกเลิก/ย้อนกลับไปแก้แล้ว
-async function patchRunning(ctx, row, body, extraFilter = '') {
-  const rows = await rest(ctx, 'PATCH', `receipt_orders?id=eq.${row.id}&jst_status=eq.running${extraFilter}`, { body, prefer: 'return=representation' });
+// เปลี่ยนสถานะใบที่บอทถืออยู่ (running) — 0 แถว = มีคนยกเลิก/ย้อนกลับไปแก้แล้ว หรือบอทตัวอื่นหยิบไปใหม่
+// jst_started_at ของการหยิบครั้งนี้เป็นตัวกั้น: บอทที่ถือการหยิบเก่าเขียนทับไม่ได้ (กันสองตัวกดยืนยันใบเดียวกัน)
+async function patchRunning(ctx, row, body) {
+  const fence = row.jst_started_at ? `&jst_started_at=eq.${encodeURIComponent(row.jst_started_at)}` : '';
+  const rows = await rest(ctx, 'PATCH', `receipt_orders?id=eq.${row.id}&jst_status=eq.running${fence}`, { body, prefer: 'return=representation' });
   return rows?.[0] || null;
 }
 
@@ -82,15 +84,15 @@ function failurePatch(row, step, { manual, error }) {
   return { patch: { jst_status: 'queued', jst_attempts: attempts, jst_step: null, jst_started_at: null, jst_error: clip(error) }, event: 'jst_retry' };
 }
 
-// ใบที่ค้าง running เกิน 10 นาที (บอทตาย/เครื่องดับกลางทาง)
+// ใบที่ค้าง running โดยไม่มีความเคลื่อนไหวเกิน 10 นาที (บอทตาย/เครื่องดับกลางทาง) — วัดจาก updated_at ซึ่งขยับทุกครั้งที่บอทเขียนขั้น
 export async function recoverStale(ctx) {
   const before = new Date(ctx.now().getTime() - STALE_MS).toISOString();
-  const rows = await rest(ctx, 'GET', `receipt_orders?select=id,code,jst_step,jst_attempts,jst_started_at&jst_status=eq.running&jst_started_at=lt.${encodeURIComponent(before)}`);
+  const rows = await rest(ctx, 'GET', `receipt_orders?select=id,code,jst_step,jst_attempts,jst_started_at,updated_at&jst_status=eq.running&updated_at=lt.${encodeURIComponent(before)}`);
   const out = { requeued: 0, manual: 0 };
   for (const r of rows || []) {
     const error = r.jst_step === 'submitting' ? '' : `บอทหยุดกลางคันระหว่างขั้น ${r.jst_step || 'เริ่มต้น'}`;
     const { patch, event } = failurePatch(r, r.jst_step, { manual: false, error });
-    const done = await patchRunning(ctx, r, patch, `&jst_started_at=eq.${encodeURIComponent(r.jst_started_at)}`);
+    const done = await patchRunning(ctx, r, patch);
     if (!done) continue;
     out[patch.jst_status === 'queued' ? 'requeued' : 'manual'] += 1;
     await logEvent(ctx, r.id, event, { step: r.jst_step || null, attempt: patch.jst_attempts ?? r.jst_attempts ?? 0, stale: true });
@@ -134,6 +136,12 @@ export async function setStep(ctx, row, step) {
 
 export async function report(ctx, row, outcome) {
   const step = row.jst_step || null;
+  if (outcome.ok && !outcome.orderNo) {
+    // ยังไม่เคยยืนยันว่าบอทอ่านผลการกดยืนยันของ JST ถูก — ไม่มีเลขออเดอร์ = ให้คนตรวจ (ดีกว่าขึ้น "ลงแล้ว" ทั้งที่บิลอาจไม่เข้า)
+    const done = await patchRunning(ctx, row, { jst_status: 'manual_required', jst_step: 'submitting', jst_total: outcome.total ?? null, jst_error: clip(`JST รับคำสั่งแล้วแต่บอทไม่ได้เลขออเดอร์ — ตรวจใน JST โดยค้นหมายเหตุ ${row.code} แล้วกด "ลงเองแล้ว"`) });
+    if (done) await logEvent(ctx, row.id, 'jst_manual_required', { step: 'submitting', attempt: (row.jst_attempts || 0) + 1, no_order_no: true });
+    return !!done;
+  }
   if (outcome.ok) {
     const done = await patchRunning(ctx, row, { jst_status: 'succeeded', jst_order_no: outcome.orderNo || null, jst_total: outcome.total ?? null, jst_step: 'done', jst_finished_at: ctx.now().toISOString(), jst_error: null });
     if (done) await logEvent(ctx, row.id, 'jst_succeeded', { step: 'done', attempt: (row.jst_attempts || 0) + 1 });
@@ -142,6 +150,14 @@ export async function report(ctx, row, outcome) {
   const { patch, event } = failurePatch(row, step, outcome);
   const done = await patchRunning(ctx, row, patch);
   if (done) await logEvent(ctx, row.id, event, { step, attempt: patch.jst_attempts ?? (row.jst_attempts || 0) + 1 });
+  return !!done;
+}
+
+// คืนใบเข้าคิวโดยไม่นับเป็นความพยายาม (เช่น เซสชัน JST หลุดก่อนถึงขั้นกดยืนยัน — ความผิดของบอท ไม่ใช่ของใบ)
+export async function release(ctx, row, reason) {
+  if (row.jst_step === 'submitting') throw new Error('release: ใบที่ถึงขั้นกดยืนยันแล้วคืนเข้าคิวไม่ได้');
+  const done = await patchRunning(ctx, row, { jst_status: 'queued', jst_step: null, jst_started_at: null, jst_error: clip(reason) });
+  if (done) await logEvent(ctx, row.id, 'jst_released', { step: row.jst_step || null });
   return !!done;
 }
 

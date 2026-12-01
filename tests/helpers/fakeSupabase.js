@@ -63,7 +63,7 @@ export function fakeSupabase() {
         }
         if (method === 'PATCH') {
           const hit = db.orders.filter(o => matches(o, u.searchParams));
-          hit.forEach(o => { Object.assign(o, body); o.version += 1; });
+          hit.forEach(o => { Object.assign(o, body); o.version += 1; o.updated_at = NOW.toISOString(); }); // เหมือน trigger receipt_orders_touch
           return res(200, hit);
         }
         if (method === 'DELETE') {
@@ -157,7 +157,7 @@ export function makeRow(over = {}) {
     bill_number: `OD-${counter}`, order_date: '2026-11-24', total: 1290, customer_name: `ลูกค้า ${counter}`, phone: '0812345678',
     address: '1 ซอยทดสอบ', sub_district: 'บางนา', district: 'บางนา', province: 'กรุงเทพมหานคร', postcode: '10260', ship_date: null, remark: '',
     pos_number: '', pos_total: null, ocr_provider: 'gemini', ocr_confidence: 96, ocr_uncertain: [], ocr_original: null, ocr_raw_text: '{"raw":true}',
-    duplicate_of: null, version: 1, created_at: NOW.toISOString(),
+    duplicate_of: null, version: 1, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
     jst_step: null, jst_error: null, jst_attempts: 0, jst_order_no: null, jst_total: null, jst_queued_at: null, jst_started_at: null, jst_finished_at: null, ...over,
   };
 }
