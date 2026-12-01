@@ -9,7 +9,7 @@ export const jwt = (sub, expSec) => `${b64({ alg: 'HS256' })}.${b64({ sub, exp: 
 export const FUTURE = Math.floor(NOW.getTime() / 1000) + 3600;
 
 export function fakeSupabase() {
-  const users = { 'staff@example.com': { id: 'u-staff', pw: 'pw', allowed: true }, 'outsider@example.com': { id: 'u-out', pw: 'pw', allowed: false } };
+  const users = { 'staff@example.com': { id: 'u-staff', pw: 'pw', allowed: true }, 'outsider@example.com': { id: 'u-out', pw: 'pw', allowed: false }, 'bot@example.com': { id: 'u-bot', pw: 'pw', allowed: true } };
   const tokens = {}; // token -> user id
   const refreshTokens = {};
   const db = { orders: [], items: [], events: [], runs: [], files: [] };
@@ -79,7 +79,8 @@ export function fakeSupabase() {
       if (t === 'receipt_branches' && method !== 'GET' && usr.role !== 'admin') return res(403, { code: '42501', message: 'row-level security' });
       // ตารางค่าตั้ง (ตัวอ่าน OCR) — เหมือนตารางสาขา: ยังไม่มีจนเทสต์ตั้ง db.receipt_settings · เขียนได้เฉพาะผู้ดูแล
       if (t === 'receipt_settings' && !db.receipt_settings) return res(404, { code: 'PGRST205', message: 'Could not find the table' });
-      if (t === 'receipt_settings' && method !== 'GET' && usr.role !== 'admin') return res(403, { code: '42501', message: 'row-level security' });
+      // เหมือน policy ใน receipt_desk_jst_v1.sql: ผู้ใช้ทั่วไป (บัญชีบอท) เขียนได้เฉพาะคีย์ jst_bot_heartbeat
+      if (t === 'receipt_settings' && method !== 'GET' && usr.role !== 'admin' && [].concat(body).some(r => r?.key !== 'jst_bot_heartbeat')) return res(403, { code: '42501', message: 'row-level security' });
       // ตารางความจำ SKU — ยังไม่มีจนเทสต์ตั้ง db.receipt_sku_memory (เหมือนก่อนรัน migration)
       if (t === 'receipt_sku_memory' && !db.receipt_sku_memory) return res(404, { code: 'PGRST205', message: 'Could not find the table' });
       const KEYS = { receipt_line_groups: 'group_id', receipt_line_inbox: 'message_id', receipt_branches: 'name', receipt_settings: 'key', receipt_sku_memory: 'combo_key' };
