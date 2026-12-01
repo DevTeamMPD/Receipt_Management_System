@@ -6,6 +6,7 @@ import ImageViewer from './ImageViewer.jsx';
 import LineGroups from './LineGroups.jsx';
 import OcrSettings from './OcrSettings.jsx';
 import { SelectAll, SendBar } from './JstBar.jsx';
+import JstSettings from './JstSettings.jsx';
 import { formatReceived, isJstOpen, isPending, isSendable, jstTotalDiffers, monthNames, money, statusLabels, thaiDate } from './data.js';
 import { validate, warnings, fieldOrder } from './validation.js';
 import { fillSkus, skuKey } from './sku.js';
@@ -481,7 +482,7 @@ export default function App() {
           <button className="btn ghost line-btn" aria-label="กลุ่ม LINE" title="กลุ่ม LINE ที่บอทอยู่" onClick={() => setDialog({ type: 'line' })}><MessagesSquare size={18} aria-hidden="true" /><span className="lbl-long">กลุ่ม LINE</span></button>
           <button className="btn ghost" onClick={() => setDialog({ type: 'help' })}><CircleHelp size={18} aria-hidden="true" />วิธีใช้</button>
           <button className="btn primary" aria-label="อัปโหลดใบสั่งซื้อ" onClick={() => setDialog({ type: 'upload' })}><Upload size={18} aria-hidden="true" /><span className="lbl-long">อัปโหลดใบสั่งซื้อ</span><span className="lbl-short">อัปโหลด</span></button>
-          {auth.user.role === 'admin' && <button className="icon-btn" aria-label="ตั้งค่า OCR" title="ตั้งค่าตัวอ่าน OCR" onClick={() => setDialog({ type: 'settings' })}><Settings size={20} /></button>}
+          {auth.user.role === 'admin' && <button className="icon-btn" aria-label="ตั้งค่า" title="ตั้งค่าตัวอ่าน OCR และการส่งเข้า JST" onClick={() => setDialog({ type: 'settings' })}><Settings size={20} /></button>}
           <span className="user-name" title={auth.user.email}>{auth.user.name}</span>
           <button className="icon-btn" aria-label="ออกจากระบบ" title="ออกจากระบบ" onClick={logout}><LogOut size={20} /></button>
         </div>
@@ -669,10 +670,14 @@ export default function App() {
     {toast && <div className="toast" role="status"><Check size={18} aria-hidden="true" />{toast}<button aria-label="ปิดข้อความ" onClick={() => setToast('')}><X size={16} /></button></div>}
 
     {dialog && <dialog ref={dialogRef} className={`modal modal-${dialog.type}`} onCancel={() => setDialog(null)} onClick={e => { if (e.target === dialogRef.current) setDialog(null); }} aria-labelledby="modal-title">
-      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่าตัวอ่าน OCR', jstdone: 'ลงใน JST เองแล้ว', jstsend: `ส่ง ${dialog.orders?.length || 0} ใบเข้า JST?` }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
+      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่า', jstdone: 'ลงใน JST เองแล้ว', jstsend: `ส่ง ${dialog.orders?.length || 0} ใบเข้า JST?` }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
       {dialog.type === 'upload' && <UploadForm branches={branches} defaultBranch={branch === 'all' ? branches[0] : branch} ocr={auth.ocr} onDone={onUploaded} />}
       {dialog.type === 'line' && <LineGroups onBranchesChange={b => setAuth(a => ({ ...a, branches: b }))} onAuthError={handleAuthError} />}
-      {dialog.type === 'settings' && <OcrSettings ocr={auth.ocr} onSaved={ocr => setAuth(a => ({ ...a, ocr }))} onAuthError={handleAuthError} />}
+      {dialog.type === 'settings' && <>
+        <h3 className="set-title">ตัวอ่าน OCR</h3>
+        <OcrSettings ocr={auth.ocr} onSaved={ocr => setAuth(a => ({ ...a, ocr }))} onAuthError={handleAuthError} />
+        <JstSettings jst={auth.jst} onSaved={jst => setAuth(a => ({ ...a, jst }))} onAuthError={handleAuthError} />
+      </>}
       {dialog.type === 'jstsend' && <>
         <p className="modal-desc">บอทจะลงใน JST ให้ทีละใบตามลำดับ ใบที่อยู่ในคิวยังกด "ยกเลิกการส่ง" ได้จนกว่าบอทจะเริ่มทำ</p>
         <ul className="send-list">{dialog.orders.map(o => <li key={o.id}><strong>{o.code}</strong> · {o.branch} · {o.customerName}</li>)}</ul>

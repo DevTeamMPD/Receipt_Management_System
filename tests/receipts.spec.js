@@ -413,13 +413,13 @@ test('an admin picks the default OCR reader; the other becomes the backup and th
   api.sb.users['staff@example.com'].role = 'admin';
   api.sb.db.receipt_settings = [];
   await page.goto('/');
-  await page.getByRole('button', { name: 'ตั้งค่า OCR' }).click();
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByRole('radio', { name: /Gemini/ })).toBeChecked();
   await expect(dlg).toContainText('สำรอง: Typhoon');
   await expect(dlg).toContainText('ตอนนี้ใช้ค่าเริ่มต้นจากเซิร์ฟเวอร์');
   await dlg.getByRole('radio', { name: /Typhoon/ }).check();
-  await dlg.getByRole('button', { name: 'บันทึก' }).click();
+  await dlg.getByRole('button', { name: 'บันทึกตัวอ่าน OCR' }).click();
   await expect(dlg).toContainText('บันทึกแล้ว');
   expect(api.sb.db.receipt_settings).toEqual([expect.objectContaining({ key: 'ocr_provider', value: 'typhoon' })]);
   await page.keyboard.press('Escape');
@@ -428,7 +428,7 @@ test('an admin picks the default OCR reader; the other becomes the backup and th
   await page.keyboard.press('Escape');
   // ค่าที่เลือกอยู่ในฐานข้อมูล — เปิดใหม่ยังเป็น Typhoon
   await page.reload();
-  await page.getByRole('button', { name: 'ตั้งค่า OCR' }).click();
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('radio', { name: /Typhoon/ })).toBeChecked();
 });
 
@@ -436,14 +436,14 @@ test('a reader without a key cannot be picked, and staff do not see the OCR sett
   const api = await installApi(page, { env: { OCR_PROVIDER: 'gemini', GEMINI_API_KEY: 'g' } });
   api.sb.users['staff@example.com'].role = 'admin';
   await page.goto('/');
-  await page.getByRole('button', { name: 'ตั้งค่า OCR' }).click();
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByRole('radio', { name: /Typhoon/ })).toBeDisabled();
   await expect(dlg).toContainText('ไม่มีตัวสำรอง');
   api.sb.users['staff@example.com'].role = 'office_sales';
   await page.reload();
   await expect(page.locator('.order-list')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'ตั้งค่า OCR' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'ตั้งค่า', exact: true })).toHaveCount(0);
 });
 
 test('a SKU typed on an item is saved and remembered; the next waiting order with the same item gets it filled in and marked', async ({ page }) => {

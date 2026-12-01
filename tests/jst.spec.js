@@ -161,3 +161,38 @@ test('phone layout shows the send bar without horizontal overflow', async ({ pag
   await expect(bar).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+// ---- ค่าตั้งของผู้ดูแล
+test('an admin changes the JST salesperson', async ({ page }) => {
+  const { api } = await openWith(page, (add, a) => { a.sb.users['staff@example.com'].role = 'admin'; a.sb.db.receipt_settings = []; });
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByLabel('พนักงานขายใน JST');
+  await expect(field).toHaveValue('Noppamat.n@mpdgroup.co');
+  await field.fill('Somchai.k@mpdgroup.co');
+  await dialog.getByRole('button', { name: 'บันทึกพนักงานขาย' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'บันทึกพนักงานขายแล้ว' })).toBeVisible();
+  expect(api.sb.db.receipt_settings).toContainEqual({ key: 'jst_salesperson', value: 'Somchai.k@mpdgroup.co' });
+});
+
+test('an admin sets a branch JST customer name and sees the default until then', async ({ page }) => {
+  const { api } = await openWith(page, (add, a) => { a.sb.users['staff@example.com'].role = 'admin'; a.sb.db.receipt_branches = [{ name: 'ขอนแก่น', active: true }]; });
+  await page.getByRole('button', { name: 'กลุ่ม LINE' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('ชื่อลูกค้าใน JST ของแต่ละสาขา').click();
+  const field = dialog.getByLabel('ชื่อลูกค้า JST ของสาขา ขอนแก่น', { exact: true });
+  await expect(field).toHaveAttribute('placeholder', 'สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
+  await expect(dialog.getByText('(ค่าเดา)')).toBeVisible();
+  await field.fill('Central Khonkaen');
+  await dialog.getByRole('button', { name: 'บันทึกชื่อลูกค้า JST ของสาขา ขอนแก่น' }).click();
+  await expect(dialog.getByText('(ค่าเดา)')).toHaveCount(0);
+  expect(api.sb.db.receipt_branches[0].jst_customer).toBe('Central Khonkaen');
+});
+
+test('staff do not see either JST setting', async ({ page }) => {
+  await openWith(page, (add, a) => { a.sb.db.receipt_branches = [{ name: 'ขอนแก่น', active: true }]; });
+  await expect(page.getByRole('button', { name: 'ตั้งค่า', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'กลุ่ม LINE' }).click();
+  await expect(page.getByRole('dialog').getByText('LINE')).not.toHaveCount(0);
+  await expect(page.getByRole('dialog').getByText('ชื่อลูกค้าใน JST ของแต่ละสาขา')).toHaveCount(0);
+});

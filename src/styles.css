@@ -336,3 +336,11 @@ legend { font-weight: 600; font-size: 17px; padding: 0 8px; color: var(--primary
 .jst-skipped > div { flex: 1; }
 .jst-skipped ul { margin: 4px 0 0; padding-left: 18px; }
 .send-list { margin: 0 0 12px; padding-left: 18px; max-height: 40vh; overflow-y: auto; }
+
+/* ค่าตั้ง JST */
+.set-title, .jst-set h3 { margin: 0 0 8px; font-size: 17px; }
+.jst-set { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.lg-jst { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lg-jst-row { display: grid; grid-template-columns: minmax(80px, 140px) 1fr auto; gap: 8px; align-items: center; }
+.lg-jst-row input { min-height: 40px; padding: 0 10px; border: 1px solid #aab6c6; border-radius: 8px; min-width: 0; }
+@media (max-width: 560px) { .lg-jst-row { grid-template-columns: 1fr auto; } .lg-jst-name { grid-column: 1 / -1; } }

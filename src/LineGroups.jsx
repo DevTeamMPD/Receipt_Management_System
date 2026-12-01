@@ -61,6 +61,40 @@ function BranchManager({ branches, onChanged, onAuthError }) {
   </details>;
 }
 
+// ชื่อลูกค้าใน JST ของแต่ละสาขา (ผู้ดูแล) — ว่าง = บอทใช้ค่าเดา "สรรพสินค้าเซ็นทรัล (สาขา…)" และเลือกเฉพาะผลค้นหาที่ชื่อตรงเป๊ะ
+function JstCustomerRow({ row, busy, onSave }) {
+  const [draft, setDraft] = useState(row.jstCustomer);
+  const changed = clean(draft) !== row.jstCustomer;
+  const label = `ชื่อลูกค้า JST ของสาขา ${row.name}`;
+  return <li className="lg-jst-row">
+    <span className="lg-jst-name">{row.name}{!row.jstCustomer && <small className="muted"> (ค่าเดา)</small>}</span>
+    <input aria-label={label} value={draft} maxLength={120} disabled={busy} placeholder={row.jstCustomerDefault}
+      onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && changed) { e.preventDefault(); onSave(row.name, clean(draft)); } }} />
+    <button className="btn outline" aria-label={`บันทึก${label}`} disabled={busy || !changed} onClick={() => onSave(row.name, clean(draft))}>บันทึก</button>
+  </li>;
+}
+
+function JstCustomers({ info, onChanged, onAuthError }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  async function save(name, value) {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api.setBranchJstCustomer(name, value);
+      onChanged(r.branchInfo);
+      setMsg({ ok: true, text: value ? `บันทึกชื่อลูกค้า JST ของสาขา${name}แล้ว` : `สาขา${name}กลับไปใช้ค่าเดา` });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401 && onAuthError(e))) setMsg({ ok: false, text: e.message });
+    } finally { setBusy(false); }
+  }
+  return <details className="lg-manage">
+    <summary>ชื่อลูกค้าใน JST ของแต่ละสาขา</summary>
+    <p className="hint">บอทค้นชื่อนี้ในหน้า POS ของ JST แล้วเลือกเฉพาะผลที่ตรงเป๊ะ · เว้นว่าง = ใช้ชื่อที่เดาไว้ (ตัวอักษรสีจางในช่อง)</p>
+    {msg && <p className={msg.ok ? 'lg-note' : 'lg-note bad'} role="status">{msg.text}</p>}
+    <ul className="lg-jst">{info.map(r => <JstCustomerRow key={`${r.name}|${r.jstCustomer}`} row={r} busy={busy} onSave={save} />)}</ul>
+  </details>;
+}
+
 // กลุ่ม LINE ที่บอทอยู่ + สาขาที่ผูกไว้ (LINE OA Manager ไม่มีหน้าแสดงรายการนี้ ระบบจดไว้เอง)
 export default function LineGroups({ onBranchesChange, onAuthError }) {
   const listId = useId();
@@ -113,6 +147,7 @@ export default function LineGroups({ onBranchesChange, onAuthError }) {
     </div>
     {!data.lineConfigured && <div className="banner warn"><TriangleAlert size={18} aria-hidden="true" />ยังไม่ได้ตั้งค่า LINE ในเซิร์ฟเวอร์ ระบบจึงยังไม่รับรูปจากกลุ่ม</div>}
     {data.canEdit && <BranchManager branches={data.branches} onChanged={branchesChanged} onAuthError={isAuth} />}
+    {data.canEdit && data.branchInfo?.length > 0 && <JstCustomers info={data.branchInfo} onChanged={branchInfo => setData(d => ({ ...d, branchInfo }))} onAuthError={isAuth} />}
     <datalist id={listId}>{data.branches.map(b => <option key={b} value={b} />)}</datalist>
 
     {data.groups.length > 0 && <div className="lg-tools">
