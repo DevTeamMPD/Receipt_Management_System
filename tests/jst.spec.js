@@ -168,7 +168,7 @@ test('an admin changes the JST salesperson', async ({ page }) => {
   await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const field = dialog.getByLabel('พนักงานขายใน JST');
-  await expect(field).toHaveValue('Noppamat.n@mpdgroup.co');
+  await expect(field).toHaveValue('Noppamat.b@mpdgroup.co');
   await field.fill('Somchai.k@mpdgroup.co');
   await dialog.getByRole('button', { name: 'บันทึกพนักงานขาย' }).click();
   await expect(dialog.getByRole('status').filter({ hasText: 'บันทึกพนักงานขายแล้ว' })).toBeVisible();

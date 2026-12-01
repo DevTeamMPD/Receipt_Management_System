@@ -186,7 +186,7 @@ test('the database SKU guard comes back as a needs_sku error', async () => {
 
 test('salesperson defaults to Noppamat and an admin can change it', async () => {
   const staff = await client();
-  expect((await staff.call('GET', '/api/auth/me')).body.jst).toEqual({ salesperson: 'Noppamat.n@mpdgroup.co' });
+  expect((await staff.call('GET', '/api/auth/me')).body.jst).toEqual({ salesperson: 'Noppamat.b@mpdgroup.co' });
   expect((await staff.call('PUT', '/api/settings/jst', { salesperson: 'a@mpdgroup.co' })).status).toBe(403);
   const admin = await client({ admin: true });
   admin.sb.db.receipt_settings = [];

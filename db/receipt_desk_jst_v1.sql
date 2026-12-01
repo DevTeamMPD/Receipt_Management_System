@@ -56,7 +56,7 @@ create policy receipt_settings_heartbeat_update on public.receipt_settings for u
   with check (key = 'jst_bot_heartbeat' and (select receipt_private.is_active_user()));
 
 insert into public.receipt_settings (key, value, updated_by)
-values ('jst_salesperson', 'Noppamat.n@mpdgroup.co', null)
+values ('jst_salesperson', 'Noppamat.b@mpdgroup.co', null)
 on conflict (key) do nothing;
 
 comment on column public.receipt_orders.jst_step is 'ขั้นล่าสุดที่บอท JST ไปถึง · submitting = กำลังกดยืนยันใน JST (ล้มหลังจากนี้ ห้ามลองใหม่อัตโนมัติ)';

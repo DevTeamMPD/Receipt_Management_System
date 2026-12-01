@@ -20,7 +20,7 @@
 - No Supabase service-role key anywhere. Web API uses the logged-in user's token; worker uses `JST_BOT_EMAIL`/`JST_BOT_PASSWORD` (a `receipt_users` row, role `office_sales`).
 - No customer data (name, phone, address) in `receipt_events.details`, `jst_error`, console logs, or anything uploaded. Screenshots stay in `worker/logs/` on the office PC, deleted after 30 days.
 - Secrets only in `worker/.env` (git-ignored): `JST_USERNAME`, `JST_PASSWORD`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `JST_BOT_EMAIL`, `JST_BOT_PASSWORD`. Never print them. JST bot account = `Dev@mpdgroup.co`.
-- Fixed values: salesperson default `Noppamat.n@mpdgroup.co` · default JST customer `สรรพสินค้าเซ็นทรัล (สาขา<branch>)` · poll every 60 s · `running` older than 10 min = stale · max 3 attempts · bot offline after 5 min without heartbeat · batch max 100 orders · web refresh every 15 s while any order is `queued`/`running` (else the existing 60 s).
+- Fixed values: salesperson default `Noppamat.b@mpdgroup.co` · default JST customer `สรรพสินค้าเซ็นทรัล (สาขา<branch>)` · poll every 60 s · `running` older than 10 min = stale · max 3 attempts · bot offline after 5 min without heartbeat · batch max 100 orders · web refresh every 15 s while any order is `queued`/`running` (else the existing 60 s).
 - JST remark: `<code> · บิล <bill_number>` + ` · <remark>` when the order has one.
 - JST address line: `<address> ต.<sub_district> อ.<district> จ.<province> <postcode>`; when province is `กรุงเทพมหานคร`: `<address> แขวง<sub_district> เขต<district> กรุงเทพมหานคร <postcode>`.
 - Price: whatever JST computes; never edited. `jst_total` is stored for comparison only and never blocks sending.
@@ -76,7 +76,7 @@
 - Trigger `receipt_orders_jst_guard` (before update): when `new.jst_status = 'queued' and old.jst_status is distinct from 'queued'` raise `jst_needs_sku` unless the order has ≥1 item and none with `coalesce(btrim(sku),'') = ''`.
 - Index `receipt_orders_jst_status_idx on (jst_status, jst_queued_at) where jst_status in ('queued','running')`.
 
-- [ ] **Step 1: Write the SQL** following the style of `db/receipt_desk_settings_v1.sql` (`if not exists`, `drop policy if exists`, header comment saying it runs after `receipt_desk_sku_v1.sql`, the bot-account insert example at the bottom like `receipt_desk_line_v1.sql`). Seed `jst_salesperson = 'Noppamat.n@mpdgroup.co'` with `on conflict do nothing`.
+- [ ] **Step 1: Write the SQL** following the style of `db/receipt_desk_settings_v1.sql` (`if not exists`, `drop policy if exists`, header comment saying it runs after `receipt_desk_sku_v1.sql`, the bot-account insert example at the bottom like `receipt_desk_line_v1.sql`). Seed `jst_salesperson = 'Noppamat.b@mpdgroup.co'` with `on conflict do nothing`.
 - [ ] **Step 2: Add `'P0001' jst_needs_sku` mapping** in `server/supabase.js` `failure()`: `new ApiError(422, 'ทุกรายการต้องมี SKU ก่อนส่ง JST', { code: 'needs_sku' })`.
   (The SQL is applied and checked against the real project only in Task 10, with the owner's OK.)
 - [ ] **Step 3: Commit** `git add db/receipt_desk_jst_v1.sql server/supabase.js` · `git commit -m "Add JST queue columns, settings keys and SKU guard"`
@@ -123,7 +123,7 @@
 
 **Interfaces:**
 - Produces:
-  - `GET /api/auth/me` and login response gain `jst: { salesperson: string }` (from `receipt_settings` key `jst_salesperson`, fallback `'Noppamat.n@mpdgroup.co'` when table/row missing).
+  - `GET /api/auth/me` and login response gain `jst: { salesperson: string }` (from `receipt_settings` key `jst_salesperson`, fallback `'Noppamat.b@mpdgroup.co'` when table/row missing).
   - `PUT /api/settings/jst` body `{ salesperson }` (admin; trimmed, 3–200 chars, must contain `@`) → `{ jst: { salesperson } }`.
   - `GET /api/orders` response gains `jstBot: { lastSeen: ISO|null, online: boolean }` (`online` = heartbeat within 5 min of `ctx.now`).
   - `PATCH /api/branches/:name` accepts `{ jstCustomer: string|null }` (admin; null/'' clears; ≤ 120 chars) besides `{ active }` → `{ branches, branchInfo }`.

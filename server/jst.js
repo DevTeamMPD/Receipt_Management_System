@@ -71,7 +71,7 @@ export function jstOrderNoFrom(body) {
 }
 
 // ---- ค่าตั้ง JST (ตาราง receipt_settings) — ยังไม่มีตาราง/ยังไม่มีแถว = ใช้ค่าเริ่มต้น
-export const DEFAULT_SALESPERSON = 'Noppamat.n@mpdgroup.co';
+export const DEFAULT_SALESPERSON = 'Noppamat.b@mpdgroup.co';
 export const BOT_OFFLINE_MS = 5 * 60 * 1000;
 
 async function readSetting(ctx, token, key) {
