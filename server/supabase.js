@@ -24,6 +24,7 @@ export function supabase(env, fetchImpl = fetch) {
   async function failure(res, data) {
     if (res.status === 401 || data?.code === 'PGRST301' || data?.code === 'PGRST303') return new ApiError(401, 'ต้องเข้าสู่ระบบใหม่');
     if (data?.code === 'P0001' && data.message === 'version_conflict') return new ApiError(409, 'ใบนี้ถูกแก้โดยคนอื่นแล้ว กรุณาโหลดใหม่', { code: 'conflict' });
+    if (data?.code === 'P0001' && data.message === 'jst_needs_sku') return new ApiError(422, 'ทุกรายการต้องมี SKU ก่อนส่ง JST', { code: 'needs_sku' });
     if (data?.code === 'P0001' && data.message === 'locked') return new ApiError(409, 'ใบนี้ยืนยันหรือปิดไปแล้ว แก้ไขไม่ได้', { code: 'locked' });
     const mapped = DB_ERRORS[data?.code];
     if (mapped) return new ApiError(mapped[0], mapped[1], { code: data.code });
