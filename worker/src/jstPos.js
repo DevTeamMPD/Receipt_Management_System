@@ -129,7 +129,15 @@ export async function clickExactCustomer(f, name) {
   if (idx.length > 1) throw new JstError(`พบลูกค้า JST ชื่อ "${name}" มากกว่า 1 ราย`, { manual: true });
   const cell = f.locator('td.j-table-td').nth(idx[0]);
   if ((await cell.innerText()).replace(/\s+/g, ' ').trim() !== want) throw new JstError('รายชื่อลูกค้าใน JST เปลี่ยนระหว่างเลือก');
-  await cell.click();
+  await cell.dblclick(); // คลิกครั้งเดียวแค่ไฮไลต์แถว — ดับเบิลคลิกจึงเลือกลูกค้าจริง (ชื่อขึ้นบนแถบด้านบน แล้วไปหน้าเลือกสินค้า)
+}
+
+// เลือกลูกค้าแล้ว = แถบด้านบน (ปุ่มขั้นตอน) แสดงชื่อลูกค้าแทนคำว่า "เลือกลูกค้า" — ถ้าไม่ขึ้น JST จะไม่ยอมบันทึก ("กรุณาเลือกลูกค้าก่อน")
+export async function customerChosen(f, name) {
+  const want = name.replace(/\s+/g, ' ').trim();
+  // <div class="breadcrumb"><button> Moderntrade </button> <button> ชื่อลูกค้า </button> ...</div>
+  return f.evaluate(w => [...document.querySelectorAll('.breadcrumb button')]
+    .some(b => b.getBoundingClientRect().height > 0 && (b.innerText || '').replace(/\s+/g, ' ').trim() === w), want).catch(() => false);
 }
 
 // แถวในตะกร้ามีช่องจำนวน (input) — แถวรายการสินค้าทางซ้ายไม่มี · SKU ต้องเป็นรหัสทั้งตัว (ABC-1 ไม่นับ ABC-12)
@@ -146,8 +154,12 @@ async function pickCustomer(page, f, name) {
   await f.locator('button.search-btn:visible').first().click();
   await page.waitForTimeout(2500);
   await clickExactCustomer(f, name);
-  await page.waitForTimeout(1000);
-  await f.getByRole('button', { name: 'เลือกสินค้า', exact: true }).first().click();
+  const end = Date.now() + 10_000;
+  while (!(await customerChosen(f, name))) {
+    if (Date.now() > end) throw new JstError(`เลือกลูกค้า "${name}" ใน JST ไม่สำเร็จ (ชื่อไม่ขึ้นบนแถบด้านบน)`);
+    await page.waitForTimeout(500);
+  }
+  if (!(await f.locator('#goods_search').isVisible().catch(() => false))) await f.getByRole('button', { name: 'เลือกสินค้า', exact: true }).first().click();
   await f.locator('#goods_search').waitFor({ state: 'visible', timeout: 15_000 });
 }
 
@@ -202,8 +214,9 @@ async function fillShipping(page, f, order) {
   await chooseSalesperson(page, f, order.salesperson);
   const addNote = f.getByRole('button', { name: 'เพิ่มหมายเหตุ' });
   if (await addNote.isVisible().catch(() => false)) { await addNote.click(); await page.waitForTimeout(600); }
-  const note = f.locator('textarea:visible:not(#rAddress)');
-  if (await note.count() !== 1) throw new JstError('หาช่องหมายเหตุในหน้า JST ไม่เจอ');
+  // ช่องหมายเหตุ = textarea ใต้ปุ่ม "ซ่อนโน้ต" (ลูกค้าที่เปิดใบแจ้งหนี้มี textarea ที่อยู่ใบแจ้งหนี้เพิ่มอีกช่องในฟอร์มซ้าย)
+  const note = f.locator('xpath=(//button[contains(normalize-space(.), "ซ่อนโน้ต")])[1]/following::textarea[1]');
+  if (!(await note.isVisible().catch(() => false))) throw new JstError('หาช่องหมายเหตุในหน้า JST ไม่เจอ');
   await note.fill(order.remark);
   // ตรวจค่าที่กรอกอ่านกลับได้ตรง ก่อนถึงขั้นกดยืนยัน
   const regionNow = norm(await region.inputValue());
@@ -258,6 +271,7 @@ export async function enterOrder(page, order, { onStep, dryRun = false, shotPath
   }
 
   assertSession(page); // ตรวจซ้ำก่อนเขียน submitting — หลุดก่อนจุดนี้ = ลองใหม่ได้อย่างปลอดภัย
+  if (!(await customerChosen(f, order.customer))) throw new JstError('ลูกค้าหลุดจากใบใน JST ก่อนกดยืนยัน');
   await onStep('submitting');
   const answers = [];
   const onResponse = async r => {

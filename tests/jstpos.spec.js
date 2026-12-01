@@ -33,3 +33,17 @@ test('the cart check finds the scanned SKU only in cart rows and only as a whole
   expect(await cartHasSku(f, 'ABC-1')).toBe(false);
   expect(await cartHasSku(f, 'ABC-12')).toBe(true);
 });
+
+test('the customer is chosen with a double-click (a single click only highlights the row in JST)', async ({ page }) => {
+  await page.setContent(`<table>${[`${NAME} 2`, NAME].map(n => `<tr><td class="j-table-td" ondblclick="window.chosen = this.textContent">${n}</td></tr>`).join('')}</table>`);
+  await clickExactCustomer(page.mainFrame(), NAME);
+  expect(await page.evaluate(() => window.chosen)).toBe(NAME);
+});
+
+test('customerChosen reads the JST breadcrumb', async ({ page }) => {
+  const { customerChosen } = await import('../worker/src/jstPos.js');
+  await page.setContent('<div class="breadcrumb"><button> Moderntrade </button><button> เลือกลูกค้า </button></div><button>' + NAME + '</button>');
+  expect(await customerChosen(page.mainFrame(), NAME)).toBe(false);
+  await page.setContent(`<div class="breadcrumb"><button> Moderntrade </button><button> ${NAME} </button><button> เลือกสินค้า </button></div>`);
+  expect(await customerChosen(page.mainFrame(), NAME)).toBe(true);
+});
