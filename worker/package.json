@@ -1,0 +1,16 @@
+{
+  "name": "receipt-desk-jst-worker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "บอทบนเครื่องออฟฟิศ: ไล่ลงใบสั่งซื้อที่อยู่ในคิวเข้าหน้า POS ของ JST",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node --env-file=.env src/main.js",
+    "dry": "node --env-file=.env src/main.js --dry-run --headed --once",
+    "probe": "node --env-file=.env src/probe.js --headed"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}

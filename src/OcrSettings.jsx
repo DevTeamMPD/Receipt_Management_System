@@ -46,6 +46,6 @@ export default function OcrSettings({ ocr, onSaved, onAuthError }) {
     {ocr?.source !== 'setting' && <p className="hint">ตอนนี้ใช้ค่าเริ่มต้นจากเซิร์ฟเวอร์ ({ocr?.provider || 'ไม่ได้ตั้ง'}) จนกว่าจะกดบันทึก</p>}
     {error && <div className="banner bad" role="alert"><TriangleAlert size={18} aria-hidden="true" />{error}</div>}
     {saved && <div className="banner info" role="status"><Check size={18} aria-hidden="true" />บันทึกแล้ว รูปถัดไปจะอ่านด้วย {LABEL[choice]}</div>}
-    <div className="modal-actions"><button className="btn primary" disabled={busy || !available[choice]}>{busy ? 'กำลังบันทึก…' : 'บันทึก'}</button></div>
+    <div className="modal-actions"><button className="btn primary" disabled={busy || !available[choice]}>{busy ? 'กำลังบันทึก…' : 'บันทึกตัวอ่าน OCR'}</button></div>
   </form>;
 }

@@ -9,7 +9,7 @@ export const jwt = (sub, expSec) => `${b64({ alg: 'HS256' })}.${b64({ sub, exp: 
 export const FUTURE = Math.floor(NOW.getTime() / 1000) + 3600;
 
 export function fakeSupabase() {
-  const users = { 'staff@example.com': { id: 'u-staff', pw: 'pw', allowed: true }, 'outsider@example.com': { id: 'u-out', pw: 'pw', allowed: false } };
+  const users = { 'staff@example.com': { id: 'u-staff', pw: 'pw', allowed: true }, 'outsider@example.com': { id: 'u-out', pw: 'pw', allowed: false }, 'bot@example.com': { id: 'u-bot', pw: 'pw', allowed: true } };
   const tokens = {}; // token -> user id
   const refreshTokens = {};
   const db = { orders: [], items: [], events: [], runs: [], files: [] };
@@ -23,6 +23,7 @@ export function fakeSupabase() {
     if (v === 'not.is.null') return row[k] != null;
     if (!(k in row)) return true;
     if (v.startsWith('gte.')) return String(row[k]) >= v.slice(4);
+    if (v.startsWith('lt.')) return row[k] != null && String(row[k]) < v.slice(3);
     if (v.startsWith('eq.')) return String(row[k]) === v.slice(3);
     if (v.startsWith('neq.')) return String(row[k]) !== v.slice(4);
     if (v.startsWith('in.(')) return v.slice(4, -1).split(',').includes(String(row[k]));
@@ -62,7 +63,7 @@ export function fakeSupabase() {
         }
         if (method === 'PATCH') {
           const hit = db.orders.filter(o => matches(o, u.searchParams));
-          hit.forEach(o => { Object.assign(o, body); o.version += 1; });
+          hit.forEach(o => { Object.assign(o, body); o.version += 1; o.updated_at = NOW.toISOString(); }); // เหมือน trigger receipt_orders_touch
           return res(200, hit);
         }
         if (method === 'DELETE') {
@@ -78,7 +79,8 @@ export function fakeSupabase() {
       if (t === 'receipt_branches' && method !== 'GET' && usr.role !== 'admin') return res(403, { code: '42501', message: 'row-level security' });
       // ตารางค่าตั้ง (ตัวอ่าน OCR) — เหมือนตารางสาขา: ยังไม่มีจนเทสต์ตั้ง db.receipt_settings · เขียนได้เฉพาะผู้ดูแล
       if (t === 'receipt_settings' && !db.receipt_settings) return res(404, { code: 'PGRST205', message: 'Could not find the table' });
-      if (t === 'receipt_settings' && method !== 'GET' && usr.role !== 'admin') return res(403, { code: '42501', message: 'row-level security' });
+      // เหมือน policy ใน receipt_desk_jst_v1.sql: ผู้ใช้ทั่วไป (บัญชีบอท) เขียนได้เฉพาะคีย์ jst_bot_heartbeat
+      if (t === 'receipt_settings' && method !== 'GET' && usr.role !== 'admin' && [].concat(body).some(r => r?.key !== 'jst_bot_heartbeat')) return res(403, { code: '42501', message: 'row-level security' });
       // ตารางความจำ SKU — ยังไม่มีจนเทสต์ตั้ง db.receipt_sku_memory (เหมือนก่อนรัน migration)
       if (t === 'receipt_sku_memory' && !db.receipt_sku_memory) return res(404, { code: 'PGRST205', message: 'Could not find the table' });
       const KEYS = { receipt_line_groups: 'group_id', receipt_line_inbox: 'message_id', receipt_branches: 'name', receipt_settings: 'key', receipt_sku_memory: 'combo_key' };
@@ -155,6 +157,7 @@ export function makeRow(over = {}) {
     bill_number: `OD-${counter}`, order_date: '2026-11-24', total: 1290, customer_name: `ลูกค้า ${counter}`, phone: '0812345678',
     address: '1 ซอยทดสอบ', sub_district: 'บางนา', district: 'บางนา', province: 'กรุงเทพมหานคร', postcode: '10260', ship_date: null, remark: '',
     pos_number: '', pos_total: null, ocr_provider: 'gemini', ocr_confidence: 96, ocr_uncertain: [], ocr_original: null, ocr_raw_text: '{"raw":true}',
-    duplicate_of: null, version: 1, created_at: NOW.toISOString(), ...over,
+    duplicate_of: null, version: 1, created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+    jst_step: null, jst_error: null, jst_attempts: 0, jst_order_no: null, jst_total: null, jst_queued_at: null, jst_started_at: null, jst_finished_at: null, ...over,
   };
 }

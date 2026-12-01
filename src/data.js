@@ -1,12 +1,20 @@
 export const statusLabels = {
   review: 'รอตรวจ',
   check: 'ต้องตรวจเพิ่ม',
-  confirmed: 'ยืนยันแล้ว · รอลง JST',
+  confirmed: 'ยืนยันแล้ว · รอส่ง JST',
+  queued: 'รอส่ง JST',
+  running: 'บอทกำลังลง JST',
+  manual: 'ต้องลงเอง',
   done: 'ลง JST แล้ว',
   rejected: 'ปฏิเสธ',
 };
 
 export const isPending = status => status === 'review' || status === 'check';
+// ใบในแท็บ "รอลง JST": ยืนยันแล้วแต่ยังไม่ลง JST (รอส่ง / ในคิว / บอทกำลังลง / ต้องลงเอง)
+export const isJstOpen = status => status === 'confirmed' || status === 'queued' || status === 'running' || status === 'manual';
+// ติ๊กส่งได้: ยังไม่เคยส่ง หรือ "ต้องลงเอง" แบบแน่ใจว่ายังไม่เข้า JST (แบบไม่แน่ใจต้องส่งใหม่จากหน้าใบพร้อมติ๊กว่าตรวจแล้ว)
+export const isSendable = o => o.status === 'confirmed' || (o.status === 'manual' && !o.jstUnsure);
+export const jstTotalDiffers = o => o.status === 'done' && o.jstTotal !== '' && o.jstTotal != null && o.total !== '' && Number(o.jstTotal) !== Number(o.total);
 
 export const monthNames = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
