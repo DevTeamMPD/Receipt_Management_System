@@ -250,3 +250,11 @@ test('an unsure order can only be reopened after the JST check, and the check is
   expect(unsure).toMatchObject({ review_status: 'needs_review', jst_status: 'none', jst_step: null });
   expect(c.sb.db.events.at(-1)).toMatchObject({ action: 'reopened', details: { checked_jst: true } });
 });
+
+test('a branch already named like the JST customer is used as-is, not wrapped twice', async () => {
+  const { jstCustomerFor } = await import('../server/orders.js');
+  const full = 'สรรพสินค้าเซ็นทรัล (สาขาเซ็นทรัลเฟสติวัลหาดใหญ่)';
+  expect(jstCustomerFor(full, '')).toBe(full);
+  expect(jstCustomerFor('บมจ.สรรพสินค้าเซ็นทรัล (สาขาบางรัก)', null)).toBe('บมจ.สรรพสินค้าเซ็นทรัล (สาขาบางรัก)');
+  expect(jstCustomerFor('ขอนแก่น', '')).toBe('สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
+});
