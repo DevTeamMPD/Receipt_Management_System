@@ -20,7 +20,9 @@ export async function loadBranches(db, token, env) {
 }
 
 // ชื่อลูกค้าใน JST ของสาขา — ผู้ดูแลยังไม่ตั้ง = เดาจากรูปแบบชื่อห้าง (บอทเลือกเฉพาะผลค้นหาที่ชื่อตรงเป๊ะ)
-export const jstCustomerFor = (name, jstCustomer) => (jstCustomer && jstCustomer.trim()) || `สรรพสินค้าเซ็นทรัล (สาขา${name})`;
+// ชื่อสาขาที่ตั้งเป็นชื่อลูกค้า JST เต็มอยู่แล้ว (มี "สรรพสินค้า…" หรือ "(สาขา…)") ใช้ตามนั้น ไม่ครอบซ้ำ
+export const jstCustomerFor = (name, jstCustomer) => (jstCustomer && jstCustomer.trim())
+  || (/สรรพสินค้า|\(สาขา/.test(name) ? name.trim() : `สรรพสินค้าเซ็นทรัล (สาขา${name})`);
 
 // สาขาที่เปิดใช้ พร้อมชื่อลูกค้า JST — ยังไม่มีตาราง = ใช้รายชื่อจาก env และยังไม่มีชื่อลูกค้า JST
 export async function loadBranchInfo(db, token, env) {
