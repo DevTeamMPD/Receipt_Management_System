@@ -5,6 +5,7 @@ import { prepareImage } from './ocrClient.js';
 import ImageViewer from './ImageViewer.jsx';
 import LineGroups from './LineGroups.jsx';
 import OcrSettings from './OcrSettings.jsx';
+import { SelectAll, SendBar } from './JstBar.jsx';
 import { formatReceived, isJstOpen, isPending, isSendable, jstTotalDiffers, monthNames, money, statusLabels, thaiDate } from './data.js';
 import { validate, warnings, fieldOrder } from './validation.js';
 import { fillSkus, skuKey } from './sku.js';
@@ -172,6 +173,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [jstBot, setJstBot] = useState(null);
   const [jstChecked, setJstChecked] = useState({}); // ใบ "ไม่แน่ใจ" ที่ติ๊กแล้วว่าตรวจใน JST แล้ว
+  const [ticked, setTicked] = useState(() => new Set()); // ใบที่ติ๊กไว้จะส่ง JST เป็นชุด
+  const [skippedJst, setSkippedJst] = useState([]); // ผลส่งชุดล่าสุด: ใบที่ถูกข้ามพร้อมเหตุผล
   const dialogRef = useRef(null);
   const lastFocus = useRef(null);
   const formRef = useRef(null);
@@ -229,6 +232,7 @@ export default function App() {
     return () => clearInterval(t);
   }, [auth.state, refresh, queueActive]);
 
+  useEffect(() => { setTicked(new Set()); setSkippedJst([]); }, [tab]);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   useEffect(() => {
     if (!dialog) return undefined;
@@ -286,6 +290,9 @@ export default function App() {
   // แท็บรอลง JST: ใบที่ "ต้องลงเอง" ขึ้นก่อน (ลำดับเดิมคงไว้)
   const visible = tab === 'jst' ? [...filtered.filter(o => o.status === 'manual'), ...filtered.filter(o => o.status !== 'manual')] : filtered;
   const current = visible.find(o => o.id === selectedId) || visible[0] || null;
+  // ส่งเป็นชุด: นับเฉพาะใบที่ยังส่งได้และมองเห็นอยู่ (ใบที่เปลี่ยนสถานะหลังรีเฟรช/ถูกกรองออก ไม่ถูกส่ง)
+  const sendable = tab === 'jst' ? visible.filter(isSendable) : [];
+  const tickedNow = sendable.filter(o => ticked.has(o.id));
   // เปิดใบที่ยังรอตรวจ: รายการที่ยังไม่มี SKU และเคยกรอก SKU ให้ชุด สินค้า+ขนาด+สี นี้แล้ว → เติมให้ (บันทึกอัตโนมัติเหมือนการแก้ปกติ)
   const currentId = current?.id;
   useEffect(() => {
@@ -357,6 +364,27 @@ export default function App() {
       if (!handleAuthError(e)) setToast(e.message);
     } finally { setBusy(false); }
   }
+  // ส่งใบที่ติ๊กไว้เข้าคิว JST — ใบที่ส่งไม่ได้ถูกข้ามพร้อมเหตุผล ใบอื่นยังส่งได้
+  async function sendTicked() {
+    const list = dialog?.orders || [];
+    if (!list.length || busy) return;
+    setBusy(true);
+    try {
+      const r = await api.sendJst(list.map(o => ({ id: o.id, version: o.version })));
+      const sent = new Map(r.sent.map(s => [s.id, s]));
+      mutate(os => os.map(x => (sent.has(x.id) ? { ...x, status: 'queued', jstStatus: 'queued', version: sent.get(x.id).version, jstError: '', jstStep: '', jstUnsure: false } : x)));
+      setTicked(new Set());
+      setSkippedJst(r.skipped);
+      setDialog(null);
+      setToast(r.skipped.length ? `ส่งแล้ว ${r.sent.length} ใบ · ข้าม ${r.skipped.length} ใบ` : `ส่งแล้ว ${r.sent.length} ใบ`);
+      if (r.skipped.length) await refresh();
+    } catch (e) {
+      if (handleAuthError(e)) return;
+      setDialog(null);
+      setToast(e.message);
+    } finally { setBusy(false); }
+  }
+  function toggleTick(id, on) { setTicked(t => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; }); }
   function requestConfirm() {
     if (!current || locked) return;
     if (Object.keys(errors).length) { setShown(s => new Set(s).add(current.id)); focusFirstError(); return; }
@@ -478,10 +506,16 @@ export default function App() {
           {jstBot && !jstBot.online && orders.some(o => o.status === 'queued') && <div className="banner warn list-banner"><TriangleAlert size={18} aria-hidden="true" />บอท JST ออฟไลน์ — ใบที่ส่งจะรอในคิวจนกว่าเครื่องออฟฟิศจะเปิด</div>}
           {loadError && <div className="banner bad list-banner" role="alert"><TriangleAlert size={18} aria-hidden="true" />{loadError}</div>}
           {!loaded && !loadError && <p className="list-foot" role="status">กำลังโหลดรายการ…</p>}
+          {skippedJst.length > 0 && <div className="banner warn list-banner jst-skipped"><TriangleAlert size={18} aria-hidden="true" /><div>
+            <strong>ส่งไม่ได้ {skippedJst.length} ใบ</strong>
+            <ul>{skippedJst.map(s => <li key={s.id}>{s.code || 'ใบที่ไม่พบ'}: {s.reason}</li>)}</ul>
+          </div><button className="icon-btn" aria-label="ปิดรายการที่ส่งไม่ได้" onClick={() => setSkippedJst([])}><X size={16} /></button></div>}
+          {tab === 'jst' && <SelectAll count={sendable.length} selectedCount={tickedNow.length} onToggle={on => setTicked(on ? new Set(sendable.map(o => o.id)) : new Set())} />}
           <ul className="order-list">
             {visible.map(o => {
               const bad = warnings(o).length > 0 || !!o.duplicateOf;
-              return <li key={o.id} className="order-row"><button className={`order-item${o.id === current?.id ? ' active' : ''}${o.id === newId ? ' is-new' : ''}`} aria-current={o.id === current?.id ? 'true' : undefined} onClick={() => select(o.id)}>
+              const canTick = tab === 'jst' && isSendable(o);
+              return <li key={o.id} className={`order-row${canTick ? ' has-tick' : ''}`}>{canTick && <input type="checkbox" className="oi-tick" aria-label={`เลือก ${o.code}`} checked={ticked.has(o.id)} onChange={e => toggleTick(o.id, e.target.checked)} />}<button className={`order-item${o.id === current?.id ? ' active' : ''}${o.id === newId ? ' is-new' : ''}`} aria-current={o.id === current?.id ? 'true' : undefined} onClick={() => select(o.id)}>
                 <span className="oi-top"><strong>{o.customerName || 'ยังไม่มีชื่อลูกค้า'}</strong><span className="oi-amount">{o.total ? `฿${money(o.total)}` : '—'}</span></span>
                 <span className="oi-meta">{o.code} · {o.billNumber || 'ยังไม่มีเลขที่บิล'}</span>
                 <span className="oi-meta">Sales · {o.branch} · {formatReceived(o.receivedAt)}</span>
@@ -493,6 +527,7 @@ export default function App() {
             ? <div className="empty"><FileText size={28} aria-hidden="true" /><h3>ยังไม่มีใบสั่งซื้อ</h3><p>กด "อัปโหลดใบสั่งซื้อ" เพื่อเริ่ม</p></div>
             : <div className="empty"><Search size={28} aria-hidden="true" /><h3>ไม่พบใบสั่งซื้อในมุมมองนี้</h3><p>ลองเปลี่ยนแท็บ คำค้น หรือสาขา</p><button className="btn outline" onClick={() => { setQuery(''); setBranch('all'); }}>ล้างตัวกรอง</button></div>)}
           <p className="list-foot">แสดง {visible.length} จาก {orders.length} รายการ</p>
+          {tab === 'jst' && <SendBar count={tickedNow.length} busy={busy} onSend={() => setDialog({ type: 'jstsend', orders: tickedNow })} />}
         </aside>
 
         <section className="detail-pane" aria-label="รายละเอียดใบสั่งซื้อ">
@@ -634,10 +669,15 @@ export default function App() {
     {toast && <div className="toast" role="status"><Check size={18} aria-hidden="true" />{toast}<button aria-label="ปิดข้อความ" onClick={() => setToast('')}><X size={16} /></button></div>}
 
     {dialog && <dialog ref={dialogRef} className={`modal modal-${dialog.type}`} onCancel={() => setDialog(null)} onClick={e => { if (e.target === dialogRef.current) setDialog(null); }} aria-labelledby="modal-title">
-      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่าตัวอ่าน OCR', jstdone: 'ลงใน JST เองแล้ว' }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
+      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่าตัวอ่าน OCR', jstdone: 'ลงใน JST เองแล้ว', jstsend: `ส่ง ${dialog.orders?.length || 0} ใบเข้า JST?` }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
       {dialog.type === 'upload' && <UploadForm branches={branches} defaultBranch={branch === 'all' ? branches[0] : branch} ocr={auth.ocr} onDone={onUploaded} />}
       {dialog.type === 'line' && <LineGroups onBranchesChange={b => setAuth(a => ({ ...a, branches: b }))} onAuthError={handleAuthError} />}
       {dialog.type === 'settings' && <OcrSettings ocr={auth.ocr} onSaved={ocr => setAuth(a => ({ ...a, ocr }))} onAuthError={handleAuthError} />}
+      {dialog.type === 'jstsend' && <>
+        <p className="modal-desc">บอทจะลงใน JST ให้ทีละใบตามลำดับ ใบที่อยู่ในคิวยังกด "ยกเลิกการส่ง" ได้จนกว่าบอทจะเริ่มทำ</p>
+        <ul className="send-list">{dialog.orders.map(o => <li key={o.id}><strong>{o.code}</strong> · {o.branch} · {o.customerName}</li>)}</ul>
+        <div className="modal-actions"><button className="btn outline" onClick={() => setDialog(null)}>ยกเลิก</button><button className="btn primary" disabled={busy} onClick={sendTicked}><Send size={18} aria-hidden="true" />ส่ง</button></div>
+      </>}
       {dialog.type === 'jstdone' && <JstDoneForm busy={busy} onSubmit={no => act('jst-done', { jstOrderNo: no })} />}
       {dialog.type === 'reject' && <RejectForm onSubmit={reason => act('reject', { reason })} />}
       {dialog.type === 'delete' && (() => { const d = orders.find(x => x.id === dialog.id); return d ? <>

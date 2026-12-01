@@ -103,3 +103,61 @@ test('the offline banner shows only when the bot is silent and something is queu
   await page.getByRole('button', { name: 'รีเฟรชรายการ' }).click();
   await expect(banner).toHaveCount(0);
 });
+
+// ---- ติ๊กหลายใบแล้วส่งพร้อมกัน
+const tick = (page, r) => page.getByRole('checkbox', { name: `เลือก ${r.code}` });
+
+test('select all ticks only sendable orders in the current branch filter', async ({ page }) => {
+  const { a, b, c, d } = await openWith(page, add => ({
+    a: add({ customer_name: 'สยามหนึ่ง', branch: 'สยาม' }),
+    b: add({ customer_name: 'สยามคิว', branch: 'สยาม', jst_status: 'queued' }),
+    c: add({ customer_name: 'สยามลงเอง', branch: 'สยาม', jst_status: 'manual_required', jst_step: 'items' }),
+    d: add({ customer_name: 'สยามไม่แน่ใจ', branch: 'สยาม', jst_status: 'manual_required', jst_step: 'submitting' }),
+  }));
+  await page.getByLabel('กรองสาขา').selectOption('สยาม');
+  const all = page.getByRole('checkbox', { name: 'เลือกทั้งหมด (2)' });
+  await all.check();
+  await expect(tick(page, a)).toBeChecked();
+  await expect(tick(page, c)).toBeChecked();
+  await expect(tick(page, b)).toHaveCount(0);
+  await expect(tick(page, d)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'ส่ง JST (2 ใบ)' })).toBeVisible();
+  await tick(page, a).uncheck();
+  await expect(all).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'ส่ง JST (1 ใบ)' })).toBeVisible();
+});
+
+test('sending three orders queues them and reports one skipped with its reason', async ({ page }) => {
+  const { api, a, e, f } = await openWith(page, add => ({
+    a: add({ customer_name: 'ใบเอ' }), e: add({ customer_name: 'ใบอี' }), f: add({ customer_name: 'ใบเอฟ' }, [{ ...SKU_ITEM, sku: '' }]),
+  }));
+  for (const r of [a, e, f]) await tick(page, r).check();
+  await page.getByRole('button', { name: 'ส่ง JST (3 ใบ)' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'ส่ง 3 ใบเข้า JST?' })).toBeVisible();
+  await expect(dialog).toContainText(f.code);
+  await dialog.getByRole('button', { name: 'ส่ง', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'ส่งแล้ว 2 ใบ · ข้าม 1 ใบ' })).toBeVisible();
+  await expect(page.locator('.jst-skipped')).toContainText(`${f.code}: ยังมีรายการที่ไม่มี SKU`);
+  expect([a, e, f].map(r => dbRow(api, r).jst_status)).toEqual(['queued', 'queued', 'none']);
+  await expect(page.getByRole('button', { name: /^ส่ง JST \(/ })).toHaveCount(0);
+  await expect(tick(page, f)).not.toBeChecked();
+});
+
+test('ticks are cleared when switching tabs', async ({ page }) => {
+  const { a } = await openWith(page, add => ({ a: add({ customer_name: 'ใบเอ' }) }));
+  await tick(page, a).check();
+  await page.getByRole('tab', { name: /รอตรวจ/ }).click();
+  await page.getByRole('tab', { name: /รอลง JST/ }).click();
+  await expect(tick(page, a)).not.toBeChecked();
+  await expect(page.getByRole('button', { name: /^ส่ง JST \(/ })).toHaveCount(0);
+});
+
+test('phone layout shows the send bar without horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { a } = await openWith(page, add => ({ a: add({ customer_name: 'ใบเอ' }) }));
+  await tick(page, a).check();
+  const bar = page.getByRole('button', { name: 'ส่ง JST (1 ใบ)' });
+  await expect(bar).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

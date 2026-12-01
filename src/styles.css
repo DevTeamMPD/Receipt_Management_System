@@ -324,3 +324,15 @@ legend { font-weight: 600; font-size: 17px; padding: 0 8px; color: var(--primary
 .jst-panel .warn-text { color: var(--warn); }
 .jst-check { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--ink-2, inherit); font-weight: 500; cursor: pointer; }
 .jst-check input { width: 20px; height: 20px; }
+
+/* ส่ง JST เป็นชุด */
+.select-all { display: flex; align-items: center; gap: 8px; padding: 4px 16px 8px; font-weight: 500; cursor: pointer; }
+.select-all input, .oi-tick { width: 20px; height: 20px; flex: none; }
+.order-row.has-tick { display: flex; align-items: center; gap: 8px; }
+.order-row.has-tick .order-item { flex: 1; min-width: 0; }
+.send-bar { position: sticky; bottom: 0; padding: 12px; background: var(--surface); border-top: 1px solid var(--line); }
+.send-bar .btn { width: 100%; justify-content: center; }
+.jst-skipped { align-items: flex-start; }
+.jst-skipped > div { flex: 1; }
+.jst-skipped ul { margin: 4px 0 0; padding-left: 18px; }
+.send-list { margin: 0 0 12px; padding-left: 18px; max-height: 40vh; overflow-y: auto; }
