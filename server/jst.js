@@ -69,3 +69,41 @@ export function jstOrderNoFrom(body) {
   if (v.length > 50) throw new ApiError(422, 'เลขออเดอร์ JST ยาวเกิน 50 ตัวอักษร');
   return v || null;
 }
+
+// ---- ค่าตั้ง JST (ตาราง receipt_settings) — ยังไม่มีตาราง/ยังไม่มีแถว = ใช้ค่าเริ่มต้น
+export const DEFAULT_SALESPERSON = 'Noppamat.n@mpdgroup.co';
+export const BOT_OFFLINE_MS = 5 * 60 * 1000;
+
+async function readSetting(ctx, token, key) {
+  try {
+    return (await ctx.db.rest(token, 'GET', `receipt_settings?select=value&key=eq.${key}&limit=1`))?.[0]?.value ?? null;
+  } catch (e) {
+    if (e.status === 401) throw e;
+    if (e.code !== 'PGRST205' && e.code !== '42P01') console.warn('setting load failed', key, e.code || e.status);
+    return null;
+  }
+}
+
+export async function loadJstSettings(ctx, token = ctx.auth.token) {
+  return { salesperson: (await readSetting(ctx, token, 'jst_salesperson')) || DEFAULT_SALESPERSON };
+}
+
+// บอทเขียนเวลาล่าสุดทุกรอบ (jst_bot_heartbeat) — เงียบเกิน 5 นาที = ออฟไลน์ (เครื่องออฟฟิศปิด/บอทหยุด)
+export async function jstBotStatus(ctx) {
+  const lastSeen = await readSetting(ctx, ctx.auth.token, 'jst_bot_heartbeat');
+  const t = lastSeen ? Date.parse(lastSeen) : NaN;
+  return { lastSeen: lastSeen || null, online: Number.isFinite(t) && ctx.now.getTime() - t <= BOT_OFFLINE_MS };
+}
+
+export async function setJstSettings(ctx) {
+  if (ctx.auth.user.role !== 'admin') throw new ApiError(403, 'ตั้งพนักงานขาย JST ได้เฉพาะผู้ดูแล (admin)');
+  const salesperson = typeof ctx.body?.salesperson === 'string' ? ctx.body.salesperson.trim() : '';
+  if (salesperson.length < 3 || salesperson.length > 200 || !salesperson.includes('@')) throw new ApiError(422, 'ใส่อีเมลพนักงานขายใน JST ให้ถูกต้อง');
+  try {
+    await ctx.db.rest(ctx.auth.token, 'POST', 'receipt_settings?on_conflict=key', { body: { key: 'jst_salesperson', value: salesperson }, prefer: 'resolution=merge-duplicates,return=minimal' });
+  } catch (e) {
+    if (e.code === 'PGRST205' || e.code === '42P01') throw new ApiError(503, 'ยังตั้งค่าไม่ได้ ต้องอัปเดตฐานข้อมูลก่อน (receipt_desk_jst_v1.sql)');
+    throw e;
+  }
+  return { status: 200, body: { jst: { salesperson } } };
+}

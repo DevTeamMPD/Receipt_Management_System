@@ -2,14 +2,14 @@ import { ApiError, supabase } from './supabase.js';
 import { COOKIE, parseCookies, decodeSession, tokenExpiry, setCookie, clearCookie } from './session.js';
 import { ocrStatus, parseImageDataUrl, OCR_CHOICES } from './ocr/handler.js';
 import { applyOcrSetting } from './ocrSetting.js';
-import { BRANCH_MAX, ORDER_SELECT, cleanBranchName, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
+import { BRANCH_MAX, ORDER_SELECT, cleanBranchName, loadBranchInfo, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
 import { BUCKET, OCR_FIELD_KEYS, dupCodeOf, findDuplicate, insertOrder, itemRowsFromOcr, logEvent, logOcrRun, needsCheckFor, ocrDataColumns, readImage } from './orderCreate.js';
 import { loadSkuMemory, rememberSkus } from './sku.js';
 import { validate } from '../src/validation.js';
 import { timingSafeEqual } from 'node:crypto';
 import { MAX_ATTEMPTS, claimWaitingForGroup, processDueInbox, processNow } from './lineIngest.js';
 import { branchFromGroupName, lineClient, lineConfigured } from './line.js';
-import { jstOrderNoFrom, sendToJst } from './jst.js';
+import { jstBotStatus, jstOrderNoFrom, loadJstSettings, sendToJst, setJstSettings } from './jst.js';
 
 const EDIT_LOG_WINDOW_MS = 5 * 60 * 1000;
 const PENDING = 'review_status=in.(needs_review,needs_check)&jst_status=eq.none';
@@ -47,7 +47,7 @@ async function authenticate(ctx) {
 
 const configOf = async (ctx, token) => {
   const choice = await applyOcrSetting(ctx, token);
-  return { branches: await loadBranches(ctx.db, token, ctx.env), ocr: { ...ocrStatus(ctx.env), source: choice ? 'setting' : 'env' } };
+  return { branches: await loadBranches(ctx.db, token, ctx.env), ocr: { ...ocrStatus(ctx.env), source: choice ? 'setting' : 'env' }, jst: await loadJstSettings(ctx, token) };
 };
 
 async function login(ctx) {
@@ -71,14 +71,15 @@ async function logout(ctx) {
 const me = async ctx => ok({ user: ctx.auth.user, ...(await configOf(ctx, ctx.auth.token)) });
 
 async function listOrders(ctx) {
-  const [rows, skus] = await Promise.all([
+  const [rows, skus, jstBot] = await Promise.all([
     ctx.db.rest(ctx.auth.token, 'GET', `receipt_orders?${ORDER_SELECT}&order=created_at.desc&limit=300`),
     loadSkuMemory(ctx),
+    jstBotStatus(ctx),
   ]);
   const urls = await ctx.db.sign(ctx.auth.token, BUCKET, rows.map(r => r.image_path).filter(Boolean));
   const codeById = Object.fromEntries(rows.map(r => [r.id, r.code]));
   // skus = SKU ที่จำไว้ (คีย์จาก skuKey) ให้หน้าเว็บเติมใบที่ยังไม่มี SKU
-  return ok({ orders: rows.map(r => mapRow(r, urls[r.image_path] || '', codeById)), skus });
+  return ok({ orders: rows.map(r => mapRow(r, urls[r.image_path] || '', codeById)), skus, jstBot });
 }
 
 async function createOrder(ctx) {
@@ -241,12 +242,13 @@ const requireAdmin = (ctx, what) => { if (ctx.auth.user.role !== 'admin') throw 
 
 async function lineGroups(ctx) {
   const { db, auth } = ctx;
-  const [groups, inbox, branches] = await Promise.all([
+  const [groups, inbox, branches, branchInfo] = await Promise.all([
     db.rest(auth.token, 'GET', 'receipt_line_groups?select=group_id,group_name,branch,active,created_at&order=created_at.asc'),
     inboxStats(ctx),
     loadBranches(db, auth.token, ctx.env),
+    loadBranchInfo(db, auth.token, ctx.env),
   ]);
-  return ok({ groups: (groups || []).map(g => groupView(g, inbox || [])), branches, canEdit: auth.user.role === 'admin', lineConfigured: lineConfigured(ctx.env), statsDays: LINE_STATS_DAYS });
+  return ok({ groups: (groups || []).map(g => groupView(g, inbox || [])), branches, branchInfo, canEdit: auth.user.role === 'admin', lineConfigured: lineConfigured(ctx.env), statsDays: LINE_STATS_DAYS });
 }
 
 // เพิ่มสาขาใหม่ (ไม่ซ้ำ) — คืนรายชื่อที่เพิ่มจริง · ยังไม่มีตาราง = แจ้งให้รออัปเดตฐานข้อมูล
@@ -318,20 +320,30 @@ async function addBranchList(ctx) {
   return ok({ added: names.filter(n => !before.includes(n)), branches, autoMapped: mapped, queued: ids.length });
 }
 
-// ซ่อน/แสดงสาขาในตัวเลือก (ใบเก่าและกลุ่มที่ผูกไว้ไม่เปลี่ยน)
-async function setBranchActive(ctx) {
-  requireAdmin(ctx, 'ซ่อนสาขา');
+// ซ่อน/แสดงสาขาในตัวเลือก (ใบเก่าและกลุ่มที่ผูกไว้ไม่เปลี่ยน) · ตั้งชื่อลูกค้าใน JST ของสาขา (ว่าง = ใช้ค่าเดา)
+async function updateBranch(ctx) {
+  requireAdmin(ctx, 'แก้สาขา');
   const name = cleanBranchName(decodeURIComponent(ctx.params.name || ''));
-  if (typeof ctx.body?.active !== 'boolean') throw new ApiError(422, 'ระบุ active เป็น true/false');
+  const b = ctx.body || {};
+  const patch = {};
+  if (typeof b.active === 'boolean') patch.active = b.active;
+  if ('jstCustomer' in b) {
+    if (b.jstCustomer !== null && typeof b.jstCustomer !== 'string') throw new ApiError(422, 'ชื่อลูกค้า JST ไม่ถูกต้อง');
+    const v = (b.jstCustomer || '').replace(/\s+/g, ' ').trim();
+    if (v.length > 120) throw new ApiError(422, 'ชื่อลูกค้า JST ยาวเกิน 120 ตัวอักษร');
+    patch.jst_customer = v || null;
+  }
+  if (!Object.keys(patch).length) throw new ApiError(422, 'ระบุ active เป็น true/false หรือ jstCustomer');
   let rows;
   try {
-    rows = await ctx.db.rest(ctx.auth.token, 'PATCH', `receipt_branches?name=eq.${encodeURIComponent(name)}`, { body: { active: ctx.body.active }, prefer: 'return=representation' });
+    rows = await ctx.db.rest(ctx.auth.token, 'PATCH', `receipt_branches?name=eq.${encodeURIComponent(name)}`, { body: patch, prefer: 'return=representation' });
   } catch (e) {
     if (e.code === 'PGRST205' || e.code === '42P01') throw new ApiError(503, 'ยังแก้รายชื่อสาขาไม่ได้ ต้องอัปเดตฐานข้อมูลก่อน (receipt_desk_branches_v1.sql)');
     throw e;
   }
   if (!rows?.length) throw new ApiError(404, 'ไม่พบสาขานี้');
-  return ok({ branches: await loadBranches(ctx.db, ctx.auth.token, ctx.env) });
+  const [branches, branchInfo] = await Promise.all([loadBranches(ctx.db, ctx.auth.token, ctx.env), loadBranchInfo(ctx.db, ctx.auth.token, ctx.env)]);
+  return ok({ branches, branchInfo });
 }
 
 // ผู้ดูแลเลือกตัวอ่าน OCR เริ่มต้น (อีกตัวเป็นสำรองอัตโนมัติถ้ามีคีย์) — มีผลกับรูปถัดไปทันที ไม่ต้อง deploy ใหม่
@@ -365,8 +377,9 @@ const ROUTES = [
   ['GET', /^\/api\/line\/groups$/, lineGroups],
   ['PATCH', /^\/api\/line\/groups\/(?<groupId>[^/]+)$/, setLineGroup],
   ['POST', /^\/api\/branches$/, addBranchList],
-  ['PATCH', /^\/api\/branches\/(?<name>[^/]+)$/, setBranchActive],
+  ['PATCH', /^\/api\/branches\/(?<name>[^/]+)$/, updateBranch],
   ['PUT', /^\/api\/settings\/ocr$/, setOcrProvider],
+  ['PUT', /^\/api\/settings\/jst$/, setJstSettings],
 ];
 
 function sameOrigin(headers) {

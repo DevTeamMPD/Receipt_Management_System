@@ -19,6 +19,24 @@ export async function loadBranches(db, token, env) {
   return branchesFrom(env);
 }
 
+// ชื่อลูกค้าใน JST ของสาขา — ผู้ดูแลยังไม่ตั้ง = เดาจากรูปแบบชื่อห้าง (บอทเลือกเฉพาะผลค้นหาที่ชื่อตรงเป๊ะ)
+export const jstCustomerFor = (name, jstCustomer) => (jstCustomer && jstCustomer.trim()) || `สรรพสินค้าเซ็นทรัล (สาขา${name})`;
+
+// สาขาที่เปิดใช้ พร้อมชื่อลูกค้า JST — ยังไม่มีตาราง = ใช้รายชื่อจาก env และยังไม่มีชื่อลูกค้า JST
+export async function loadBranchInfo(db, token, env) {
+  let rows = null;
+  try {
+    const all = await db.rest(token, 'GET', 'receipt_branches?select=name,active,jst_customer');
+    if (all?.length) rows = all.filter(r => r.active); // ตารางว่าง = ใช้ค่าจาก env เหมือน loadBranches
+  } catch (e) {
+    if (e.status === 401) throw e;
+    if (e.code !== 'PGRST205' && e.code !== '42P01') console.warn('branch info load failed', e.code || e.status);
+  }
+  const custom = Object.fromEntries((rows || []).map(r => [r.name, r.jst_customer || '']));
+  const names = rows ? sortBranches(rows.map(r => r.name)) : await loadBranches(db, token, env);
+  return names.map(name => ({ name, jstCustomer: custom[name] || '', jstCustomerDefault: jstCustomerFor(name, '') }));
+}
+
 const isRealDate = iso => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return false;

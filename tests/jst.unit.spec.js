@@ -183,3 +183,57 @@ test('the database SKU guard comes back as a needs_sku error', async () => {
   expect(err.code).toBe('needs_sku');
   expect(err.message).toBe('ทุกรายการต้องมี SKU ก่อนส่ง JST');
 });
+
+test('salesperson defaults to Noppamat and an admin can change it', async () => {
+  const staff = await client();
+  expect((await staff.call('GET', '/api/auth/me')).body.jst).toEqual({ salesperson: 'Noppamat.n@mpdgroup.co' });
+  expect((await staff.call('PUT', '/api/settings/jst', { salesperson: 'a@mpdgroup.co' })).status).toBe(403);
+  const admin = await client({ admin: true });
+  admin.sb.db.receipt_settings = [];
+  expect((await admin.call('PUT', '/api/settings/jst', { salesperson: 'no-at-sign' })).status).toBe(422);
+  const out = await admin.call('PUT', '/api/settings/jst', { salesperson: '  Somchai.k@mpdgroup.co ' });
+  expect(out.status).toBe(200);
+  expect(out.body.jst).toEqual({ salesperson: 'Somchai.k@mpdgroup.co' });
+  expect((await admin.call('GET', '/api/auth/me')).body.jst.salesperson).toBe('Somchai.k@mpdgroup.co');
+});
+
+test('bot is offline without a heartbeat and online within five minutes', async () => {
+  const c = await client();
+  expect((await c.call('GET', '/api/orders')).body.jstBot).toEqual({ lastSeen: null, online: false });
+  const at = iso => [{ key: 'jst_bot_heartbeat', value: iso }];
+  c.sb.db.receipt_settings = at(new Date(NOW.getTime() - 4 * 60_000).toISOString());
+  expect((await c.call('GET', '/api/orders')).body.jstBot.online).toBe(true);
+  c.sb.db.receipt_settings = at(new Date(NOW.getTime() - 6 * 60_000).toISOString());
+  const off = (await c.call('GET', '/api/orders')).body.jstBot;
+  expect(off).toEqual({ lastSeen: new Date(NOW.getTime() - 6 * 60_000).toISOString(), online: false });
+});
+
+test('an admin sets and clears a branch JST customer name; staff cannot', async () => {
+  const admin = await client({ admin: true });
+  admin.sb.db.receipt_branches = [{ name: 'ขอนแก่น', active: true }, { name: 'บางนา', active: true, jst_customer: 'Central Bangna' }];
+  const info = (await admin.call('GET', '/api/line/groups')).body.branchInfo;
+  expect(info).toEqual([
+    { name: 'ขอนแก่น', jstCustomer: '', jstCustomerDefault: 'สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)' },
+    { name: 'บางนา', jstCustomer: 'Central Bangna', jstCustomerDefault: 'สรรพสินค้าเซ็นทรัล (สาขาบางนา)' },
+  ]);
+  const path = `/api/branches/${encodeURIComponent('ขอนแก่น')}`;
+  expect((await admin.call('PATCH', path, { jstCustomer: 'x'.repeat(121) })).status).toBe(422);
+  expect((await admin.call('PATCH', path, {})).status).toBe(422);
+  const set = await admin.call('PATCH', path, { jstCustomer: ' สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น) ' });
+  expect(set.status).toBe(200);
+  expect(set.body.branchInfo[0].jstCustomer).toBe('สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
+  const cleared = await admin.call('PATCH', path, { jstCustomer: '' });
+  expect(cleared.body.branchInfo[0].jstCustomer).toBe('');
+  expect(admin.sb.db.receipt_branches[0].jst_customer).toBeNull();
+  expect((await admin.call('PATCH', path, { active: false })).body.branches).toEqual(['บางนา']);
+  const staff = await client();
+  staff.sb.db.receipt_branches = [{ name: 'ขอนแก่น', active: true }];
+  expect((await staff.call('PATCH', path, { jstCustomer: 'x' })).status).toBe(403);
+});
+
+test('jstCustomerFor falls back to the Central branch name', async () => {
+  const { jstCustomerFor } = await import('../server/orders.js');
+  expect(jstCustomerFor('ขอนแก่น', '')).toBe('สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
+  expect(jstCustomerFor('ขอนแก่น', null)).toBe('สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
+  expect(jstCustomerFor('บางนา', 'Central Bangna')).toBe('Central Bangna');
+});
