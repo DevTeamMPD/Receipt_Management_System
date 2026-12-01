@@ -30,5 +30,6 @@ export const api = {
   setOcrProvider: provider => call('PUT', '/api/settings/ocr', { provider }),
   addBranches: names => call('POST', '/api/branches', { names }),
   setBranchActive: (name, active) => call('PATCH', `/api/branches/${encodeURIComponent(name)}`, { active }),
+  sendJst: (orders, checked = false) => call('POST', '/api/jst/send', { orders, ...(checked ? { checked: true } : {}) }),
   act: (id, action, version, extra = {}) => call('POST', `/api/orders/${id}/${action}`, { version, ...extra }),
 };

@@ -5,7 +5,7 @@ import { prepareImage } from './ocrClient.js';
 import ImageViewer from './ImageViewer.jsx';
 import LineGroups from './LineGroups.jsx';
 import OcrSettings from './OcrSettings.jsx';
-import { formatReceived, isPending, monthNames, money, statusLabels, thaiDate } from './data.js';
+import { formatReceived, isJstOpen, isPending, isSendable, jstTotalDiffers, monthNames, money, statusLabels, thaiDate } from './data.js';
 import { validate, warnings, fieldOrder } from './validation.js';
 import { fillSkus, skuKey } from './sku.js';
 
@@ -14,6 +14,7 @@ const LAYOUT_KEY = 'receipt-desk-layout-v1';
 const readPhone = () => { try { return localStorage.getItem(LAYOUT_KEY) === 'phone'; } catch { return false; } };
 const SAVE_DELAY_MS = 800;
 const REFRESH_MS = 60_000;
+const REFRESH_QUEUE_MS = 15_000; // มีใบในคิว/บอทกำลังลง JST: รีเฟรชถี่ขึ้นให้เห็นผลเร็ว
 
 function TextField({ label, value, onChange, locked, error, unsure, className = '', hint, ...rest }) {
   const id = useId();
@@ -58,8 +59,32 @@ function ThaiDateField({ label, value, onChange, locked, error, optional }) {
   </div>;
 }
 
+// สถานะการส่งเข้า JST ของใบที่ยืนยันแล้ว (แสดงเหนือปุ่มด้านล่าง)
+function JstPanel({ order, checked, onCheck }) {
+  const s = order.status;
+  if (s === 'queued') return <div className="jst-panel" role="status"><span className="dot" aria-hidden="true" />รอบอทส่งเข้า JST{order.jstError && <small>ครั้งก่อนไม่สำเร็จ: {order.jstError}</small>}</div>;
+  if (s === 'running') return <div className="jst-panel" role="status"><span className="dot" aria-hidden="true" />บอทกำลังลง JST…</div>;
+  if (s === 'manual') return <div className="banner bad jst-panel" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div>
+    <strong>ต้องลงเองใน JST</strong>{order.jstError && <> — {order.jstError}</>}
+    {order.jstUnsure && <label className="jst-check"><input type="checkbox" checked={checked} onChange={e => onCheck(e.target.checked)} />ตรวจใน JST แล้ว ไม่มีบิล {order.code}</label>}
+  </div></div>;
+  if (s === 'done') return <div className="jst-panel ok" role="status"><Check size={16} aria-hidden="true" />{order.jstOrderNo ? `ลง JST แล้ว · ${order.jstOrderNo}` : 'ลง JST แล้ว'}
+    {jstTotalDiffers(order) && <small className="warn-text">ยอดใน JST ฿{money(order.jstTotal)} ต่างจากใบ ฿{money(order.total)}</small>}</div>;
+  return null;
+}
+
+// "ลงเองแล้ว": ใส่เลขออเดอร์ JST ได้ (ไม่บังคับ)
+function JstDoneForm({ onSubmit, busy }) {
+  const [no, setNo] = useState('');
+  return <form onSubmit={e => { e.preventDefault(); onSubmit(no); }}>
+    <p className="modal-desc">ใช้เมื่อคุณลงใบนี้ใน JST เองแล้ว ระบบจะย้ายไปแท็บเสร็จสิ้น</p>
+    <div className="field"><label htmlFor="jst-order-no">เลขออเดอร์ JST (ถ้ามี)</label><input id="jst-order-no" maxLength={50} value={no} onChange={e => setNo(e.target.value)} /></div>
+    <div className="modal-actions"><button className="btn primary" disabled={busy}><Check size={18} aria-hidden="true" />บันทึก</button></div>
+  </form>;
+}
+
 function StatusBadge({ status }) {
-  const icon = status === 'check' || status === 'rejected' ? <TriangleAlert size={14} aria-hidden="true" /> : status === 'confirmed' || status === 'done' ? <Check size={14} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />;
+  const icon = status === 'check' || status === 'rejected' || status === 'manual' ? <TriangleAlert size={14} aria-hidden="true" /> : status === 'confirmed' || status === 'done' ? <Check size={14} aria-hidden="true" /> : <span className="dot" aria-hidden="true" />;
   return <span className={`badge badge-${status}`}>{icon}{statusLabels[status]}</span>;
 }
 
@@ -145,6 +170,8 @@ export default function App() {
   const [mobileView, setMobileView] = useState('list');
   const [phone, setPhone] = useState(readPhone);
   const [busy, setBusy] = useState(false);
+  const [jstBot, setJstBot] = useState(null);
+  const [jstChecked, setJstChecked] = useState({}); // ใบ "ไม่แน่ใจ" ที่ติ๊กแล้วว่าตรวจใน JST แล้ว
   const dialogRef = useRef(null);
   const lastFocus = useRef(null);
   const formRef = useRef(null);
@@ -172,7 +199,8 @@ export default function App() {
   // ---- โหลด/รีเฟรชรายการ (ไม่ทับใบที่มีการแก้ไขที่ยังไม่บันทึก)
   const refresh = useCallback(async () => {
     try {
-      const { orders: fresh, skus = {} } = await api.orders();
+      const { orders: fresh, skus = {}, jstBot: bot = null } = await api.orders();
+      setJstBot(bot);
       const unsaved = Object.values(pending.current).some(Boolean) || Object.keys(inflight.current).length > 0;
       skuMemory.current = unsaved ? { ...skus, ...skuMemory.current } : skus; // ที่เพิ่งพิมพ์และยังไม่ถึงเซิร์ฟเวอร์ต้องไม่หาย
       setSkuReady(true);
@@ -187,14 +215,19 @@ export default function App() {
       setLoadError(''); setLoaded(true);
     } catch (e) { if (!handleAuthError(e)) { setLoadError(e.message); setLoaded(true); } }
   }, [mutate, handleAuthError]);
+  const queueActive = orders.some(o => o.status === 'queued' || o.status === 'running');
   useEffect(() => {
     if (auth.state !== 'in') return undefined;
     refresh();
-    const t = setInterval(refresh, REFRESH_MS);
     const onFocus = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onFocus);
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onFocus); };
+    return () => document.removeEventListener('visibilitychange', onFocus);
   }, [auth.state, refresh]);
+  useEffect(() => {
+    if (auth.state !== 'in') return undefined;
+    const t = setInterval(refresh, queueActive ? REFRESH_QUEUE_MS : REFRESH_MS);
+    return () => clearInterval(t);
+  }, [auth.state, refresh, queueActive]);
 
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(''), 5000); return () => clearTimeout(t); }, [toast]);
   useEffect(() => {
@@ -247,9 +280,11 @@ export default function App() {
     timers.current[id] = setTimeout(() => flush(id), SAVE_DELAY_MS);
   }
 
-  const visible = orders.filter(o => (branch === 'all' || o.branch === branch)
-    && (tab === 'todo' ? isPending(o.status) : tab === 'jst' ? o.status === 'confirmed' : o.status === 'done' || o.status === 'rejected')
+  const filtered = orders.filter(o => (branch === 'all' || o.branch === branch)
+    && (tab === 'todo' ? isPending(o.status) : tab === 'jst' ? isJstOpen(o.status) : o.status === 'done' || o.status === 'rejected')
     && `${o.code} ${o.billNumber} ${o.customerName} ${o.phone} ${o.sender} ${o.branch}`.toLowerCase().includes(query.trim().toLowerCase()));
+  // แท็บรอลง JST: ใบที่ "ต้องลงเอง" ขึ้นก่อน (ลำดับเดิมคงไว้)
+  const visible = tab === 'jst' ? [...filtered.filter(o => o.status === 'manual'), ...filtered.filter(o => o.status !== 'manual')] : filtered;
   const current = visible.find(o => o.id === selectedId) || visible[0] || null;
   // เปิดใบที่ยังรอตรวจ: รายการที่ยังไม่มี SKU และเคยกรอก SKU ให้ชุด สินค้า+ขนาด+สี นี้แล้ว → เติมให้ (บันทึกอัตโนมัติเหมือนการแก้ปกติ)
   const currentId = current?.id;
@@ -264,7 +299,7 @@ export default function App() {
   const locked = !!current && !isPending(current.status);
   const save = (current && saves[current.id]) || { state: 'saved' };
   const branches = auth.branches || [];
-  const counts = { todo: orders.filter(o => isPending(o.status)).length, jst: orders.filter(o => o.status === 'confirmed').length, closed: orders.filter(o => o.status === 'done' || o.status === 'rejected').length };
+  const counts = { todo: orders.filter(o => isPending(o.status)).length, jst: orders.filter(o => isJstOpen(o.status)).length, closed: orders.filter(o => o.status === 'done' || o.status === 'rejected').length };
 
   function select(id) { setSelectedId(id); setMobileView('detail'); }
   function toggleLayout() {
@@ -294,12 +329,32 @@ export default function App() {
       const nextPending = visible.slice(idx + 1).find(v => v.id !== o.id && isPending(v.status)) || visible.slice(0, idx).reverse().find(v => isPending(v.status));
       mutate(os => os.map(x => (x.id === o.id ? { ...x, ...r.order } : x)));
       setDialog(null);
-      const msg = { confirm: `${o.code} ยืนยันแล้ว — รอลงใน JST`, reject: `${o.code} ปฏิเสธแล้ว`, reopen: `${o.code} ย้อนกลับมาแก้ไขได้แล้ว`, 'jst-done': `${o.code} ทำเครื่องหมายว่าลง JST แล้ว` }[action];
+      const msg = { confirm: `${o.code} ยืนยันแล้ว — รอลงใน JST`, reject: `${o.code} ปฏิเสธแล้ว`, reopen: `${o.code} ย้อนกลับมาแก้ไขได้แล้ว`, 'jst-done': `${o.code} ทำเครื่องหมายว่าลง JST แล้ว`, 'jst-cancel': `${o.code} ยกเลิกการส่งแล้ว — กลับไปรอส่ง JST` }[action];
       if ((action === 'confirm' || action === 'reject') && nextPending) { setSelectedId(nextPending.id); setToast(`${msg} · เปิดใบถัดไปให้แล้ว`); } else setToast(msg);
     } catch (e) {
       if (handleAuthError(e)) return;
       setDialog(null);
       if (e.fields) { setShown(s => new Set(s).add(o.id)); focusFirstError(); setToast(e.message); } else { setToast(e.message); if (e.code === 'conflict') { setSave(o.id, 'conflict', e.message); } }
+    } finally { setBusy(false); }
+  }
+  // ส่งใบนี้ใบเดียวเข้าคิว JST (checked = ติ๊กแล้วว่าตรวจใน JST ว่ายังไม่มีบิล สำหรับใบที่ไม่แน่ใจ)
+  async function sendOne() {
+    const o = current;
+    if (!o || busy) return;
+    setBusy(true);
+    try {
+      const r = await api.sendJst([{ id: o.id, version: o.version }], !!jstChecked[o.id]);
+      const s = r.sent[0];
+      if (s) {
+        mutate(os => os.map(x => (x.id === o.id ? { ...x, status: 'queued', jstStatus: 'queued', version: s.version, jstError: '', jstStep: '', jstUnsure: false, jstOrderNo: '', jstTotal: '' } : x)));
+        setJstChecked(c => ({ ...c, [o.id]: false }));
+        setToast(`ส่ง ${o.code} เข้าคิว JST แล้ว`);
+      } else {
+        setToast(`ส่ง ${o.code} ไม่ได้: ${r.skipped[0]?.reason || 'ลองโหลดใหม่'}`);
+        await refresh();
+      }
+    } catch (e) {
+      if (!handleAuthError(e)) setToast(e.message);
     } finally { setBusy(false); }
   }
   function requestConfirm() {
@@ -420,6 +475,7 @@ export default function App() {
               <button className="icon-btn" aria-label="รีเฟรชรายการ" title="รีเฟรชรายการ" onClick={refresh}><RefreshCw size={18} /></button>
             </div>
           </div>
+          {jstBot && !jstBot.online && orders.some(o => o.status === 'queued') && <div className="banner warn list-banner"><TriangleAlert size={18} aria-hidden="true" />บอท JST ออฟไลน์ — ใบที่ส่งจะรอในคิวจนกว่าเครื่องออฟฟิศจะเปิด</div>}
           {loadError && <div className="banner bad list-banner" role="alert"><TriangleAlert size={18} aria-hidden="true" />{loadError}</div>}
           {!loaded && !loadError && <p className="list-foot" role="status">กำลังโหลดรายการ…</p>}
           <ul className="order-list">
@@ -429,7 +485,7 @@ export default function App() {
                 <span className="oi-top"><strong>{o.customerName || 'ยังไม่มีชื่อลูกค้า'}</strong><span className="oi-amount">{o.total ? `฿${money(o.total)}` : '—'}</span></span>
                 <span className="oi-meta">{o.code} · {o.billNumber || 'ยังไม่มีเลขที่บิล'}</span>
                 <span className="oi-meta">Sales · {o.branch} · {formatReceived(o.receivedAt)}</span>
-                <span className="oi-bottom"><StatusBadge status={o.status} />{bad && isPending(o.status) && <span className="mini-warn"><TriangleAlert size={14} aria-hidden="true" />{o.duplicateOf ? 'อาจซ้ำ' : 'ยอดไม่ตรง'}</span>}{o.id === newId && <span className="new-tag">ใหม่</span>}</span>
+                <span className="oi-bottom"><StatusBadge status={o.status} />{bad && isPending(o.status) && <span className="mini-warn"><TriangleAlert size={14} aria-hidden="true" />{o.duplicateOf ? 'อาจซ้ำ' : 'ยอดไม่ตรง'}</span>}{jstTotalDiffers(o) && <span className="mini-warn"><TriangleAlert size={14} aria-hidden="true" />ยอด JST ไม่ตรง</span>}{o.id === newId && <span className="new-tag">ใหม่</span>}</span>
               </button>{isPending(o.status) && <button className="icon-btn danger oi-delete" aria-label={`ลบ ${o.code}`} title="ลบใบนี้ (กรณีดึงมาผิด)" disabled={busy} onClick={() => setDialog({ type: 'delete', id: o.id })}><Trash2 size={16} aria-hidden="true" /></button>}</li>;
             })}
           </ul>
@@ -538,6 +594,7 @@ export default function App() {
               </div>
             </div>
 
+            <JstPanel order={current} checked={!!jstChecked[current.id]} onCheck={v => setJstChecked(c => ({ ...c, [current.id]: v }))} />
             <div className="action-bar">
               <div className="ab-status" role="status">
                 {save.state === 'conflict' ? <span className="save err"><TriangleAlert size={16} aria-hidden="true" />{save.message} <button className="link-btn" onClick={reload}>โหลดใหม่</button></span>
@@ -555,7 +612,17 @@ export default function App() {
                 </>}
                 {current.status === 'confirmed' && <>
                   <button className="btn outline" disabled={busy} onClick={() => act('reopen')}>ย้อนกลับไปแก้ไข</button>
-                  <button className="btn primary big" disabled={busy} onClick={() => act('jst-done')}><Check size={18} aria-hidden="true" />ทำเครื่องหมายว่าลง JST แล้ว</button>
+                  <button className="btn outline" disabled={busy} onClick={() => act('jst-done')}><Check size={18} aria-hidden="true" />ทำเครื่องหมายว่าลง JST แล้ว</button>
+                  <button className="btn primary big" disabled={busy} onClick={sendOne}><Send size={18} aria-hidden="true" />ส่ง JST</button>
+                </>}
+                {current.status === 'queued' && <>
+                  <button className="btn outline" disabled={busy} onClick={() => act('reopen')}>ย้อนกลับไปแก้ไข</button>
+                  <button className="btn outline" disabled={busy} onClick={() => act('jst-cancel')}>ยกเลิกการส่ง</button>
+                </>}
+                {current.status === 'manual' && <>
+                  <button className="btn outline" disabled={busy} onClick={() => act('reopen')}>ย้อนกลับไปแก้ไข</button>
+                  <button className="btn outline" disabled={busy} onClick={() => setDialog({ type: 'jstdone' })}><Check size={18} aria-hidden="true" />ลงเองแล้ว</button>
+                  <button className="btn primary big" disabled={busy || (current.jstUnsure && !jstChecked[current.id])} onClick={sendOne}><Send size={18} aria-hidden="true" />ส่งใหม่</button>
                 </>}
               </div>
             </div>
@@ -567,10 +634,11 @@ export default function App() {
     {toast && <div className="toast" role="status"><Check size={18} aria-hidden="true" />{toast}<button aria-label="ปิดข้อความ" onClick={() => setToast('')}><X size={16} /></button></div>}
 
     {dialog && <dialog ref={dialogRef} className={`modal modal-${dialog.type}`} onCancel={() => setDialog(null)} onClick={e => { if (e.target === dialogRef.current) setDialog(null); }} aria-labelledby="modal-title">
-      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่าตัวอ่าน OCR' }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
+      <div className="modal-header"><h2 id="modal-title">{{ image: `รูปต้นฉบับ · ${current?.code}`, ocr: 'ข้อความ OCR ดิบ', confirm: 'ยืนยันข้อมูลถูกต้อง', upload: 'อัปโหลดใบสั่งซื้อ', reject: 'ปฏิเสธใบนี้', delete: 'ลบใบนี้?', help: 'วิธีใช้งาน', line: 'กลุ่ม LINE ที่บอทอยู่', settings: 'ตั้งค่าตัวอ่าน OCR', jstdone: 'ลงใน JST เองแล้ว' }[dialog.type]}</h2><button className="icon-btn" aria-label="ปิด" onClick={() => setDialog(null)}><X size={20} /></button></div>
       {dialog.type === 'upload' && <UploadForm branches={branches} defaultBranch={branch === 'all' ? branches[0] : branch} ocr={auth.ocr} onDone={onUploaded} />}
       {dialog.type === 'line' && <LineGroups onBranchesChange={b => setAuth(a => ({ ...a, branches: b }))} onAuthError={handleAuthError} />}
       {dialog.type === 'settings' && <OcrSettings ocr={auth.ocr} onSaved={ocr => setAuth(a => ({ ...a, ocr }))} onAuthError={handleAuthError} />}
+      {dialog.type === 'jstdone' && <JstDoneForm busy={busy} onSubmit={no => act('jst-done', { jstOrderNo: no })} />}
       {dialog.type === 'reject' && <RejectForm onSubmit={reason => act('reject', { reason })} />}
       {dialog.type === 'delete' && (() => { const d = orders.find(x => x.id === dialog.id); return d ? <>
         <p className="modal-desc">ใช้เมื่อระบบดึงใบมาผิดหรืออัปโหลดผิดรูป ใบและรูปจะถูกลบ แต่ประวัติการกระทำยังอยู่</p>
@@ -599,7 +667,7 @@ export default function App() {
         <div className="modal-actions"><button className="btn outline" onClick={() => setDialog(null)}>กลับไปตรวจ</button><button className="btn primary" disabled={busy} onClick={() => act('confirm')}><Send size={18} aria-hidden="true" />ยืนยัน</button></div>
       </>}
       {dialog.type === 'help' && <><p className="modal-desc">ตรวจใบสั่งซื้อที่ Sales ส่งมา แล้วยืนยันข้อมูลเพื่อลงใน JST</p>
-        <ol className="help-list"><li>กด "อัปโหลดใบสั่งซื้อ" เลือกรูปและสาขา ระบบจะอ่านข้อมูลให้</li><li>เทียบรูปทางซ้ายกับฟอร์มทางขวา แก้ช่องที่ผิด (ช่องสีเหลืองคือที่ OCR ไม่แน่ใจ)</li><li>ระบบบันทึกให้อัตโนมัติ ไม่ต้องกดบันทึก</li><li>กด "ยืนยันข้อมูลถูกต้อง" เมื่อครบถ้วน ข้อมูลจะถูกล็อก แล้วไปที่แท็บ "รอลง JST"</li><li>ลงข้อมูลใน JST แล้วกด "ทำเครื่องหมายว่าลง JST แล้ว"</li><li>ใบที่ไม่ใช่ใบสั่งซื้อหรือซ้ำ ให้กด "ปฏิเสธใบนี้" พร้อมเหตุผล</li></ol>
+        <ol className="help-list"><li>กด "อัปโหลดใบสั่งซื้อ" เลือกรูปและสาขา ระบบจะอ่านข้อมูลให้</li><li>เทียบรูปทางซ้ายกับฟอร์มทางขวา แก้ช่องที่ผิด (ช่องสีเหลืองคือที่ OCR ไม่แน่ใจ)</li><li>ระบบบันทึกให้อัตโนมัติ ไม่ต้องกดบันทึก</li><li>กด "ยืนยันข้อมูลถูกต้อง" เมื่อครบถ้วน (ทุกรายการต้องมี SKU) ข้อมูลจะถูกล็อก แล้วไปที่แท็บ "รอลง JST"</li><li>ในแท็บ "รอลง JST" ติ๊กเลือกใบ (หรือ "เลือกทั้งหมด") แล้วกด "ส่ง JST" บอทจะลงใน JST ให้ทีละใบ</li><li>ใบที่ขึ้น "ต้องลงเอง" ให้ลงใน JST เองแล้วกด "ลงเองแล้ว" หรือแก้ปัญหาแล้วกด "ส่งใหม่"</li><li>ใบที่ไม่ใช่ใบสั่งซื้อหรือซ้ำ ให้กด "ปฏิเสธใบนี้" พร้อมเหตุผล</li></ol>
         <div className="notice">ใบสั่งซื้อมีข้อมูลส่วนบุคคลของลูกค้า ใช้เฉพาะในงานนี้ และออกจากระบบทุกครั้งเมื่อใช้เครื่องร่วมกัน</div></>}
     </dialog>}
   </div>;
