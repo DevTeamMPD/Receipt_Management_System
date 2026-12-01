@@ -8,7 +8,7 @@ if (-not (Test-Path (Join-Path $workerDir '.env'))) { throw "Missing $workerDir\
 if (-not (Test-Path (Join-Path $workerDir 'node_modules'))) { throw "Run 'npm ci' in $workerDir first" }
 $node = (Get-Command node).Source
 $action = New-ScheduledTaskAction -Execute $node -Argument '--env-file=.env src/main.js' -WorkingDirectory $workerDir
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'ReceiptDesk_JstWorker' -Action $action -Trigger $trigger -Settings $settings -Description 'Receipt Desk: enter queued orders into JST POS' -Force | Out-Null
 Write-Host 'Registered ReceiptDesk_JstWorker.'
