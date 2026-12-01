@@ -237,3 +237,16 @@ test('jstCustomerFor falls back to the Central branch name', async () => {
   expect(jstCustomerFor('ขอนแก่น', null)).toBe('สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)');
   expect(jstCustomerFor('บางนา', 'Central Bangna')).toBe('Central Bangna');
 });
+
+test('an unsure order can only be reopened after the JST check, and the check is logged', async () => {
+  const c = await client();
+  const unsure = seed(c.sb, { jst_status: 'manual_required', jst_step: 'submitting', jst_error: 'x' });
+  const refused = await c.call('POST', `/api/orders/${unsure.id}/reopen`, { version: unsure.version });
+  expect(refused.status).toBe(409);
+  expect(refused.body.code).toBe('unsure');
+  expect(unsure.review_status).toBe('confirmed');
+  const ok = await c.call('POST', `/api/orders/${unsure.id}/reopen`, { version: unsure.version, checked: true });
+  expect(ok.status).toBe(200);
+  expect(unsure).toMatchObject({ review_status: 'needs_review', jst_status: 'none', jst_step: null });
+  expect(c.sb.db.events.at(-1)).toMatchObject({ action: 'reopened', details: { checked_jst: true } });
+});

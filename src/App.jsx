@@ -656,7 +656,7 @@ export default function App() {
                   <button className="btn outline" disabled={busy} onClick={() => act('jst-cancel')}>ยกเลิกการส่ง</button>
                 </>}
                 {current.status === 'manual' && <>
-                  <button className="btn outline" disabled={busy} onClick={() => act('reopen')}>ย้อนกลับไปแก้ไข</button>
+                  <button className="btn outline" disabled={busy || (current.jstUnsure && !jstChecked[current.id])} onClick={() => act('reopen', current.jstUnsure ? { checked: true } : {})}>ย้อนกลับไปแก้ไข</button>
                   <button className="btn outline" disabled={busy} onClick={() => setDialog({ type: 'jstdone' })}><Check size={18} aria-hidden="true" />ลงเองแล้ว</button>
                   <button className="btn primary big" disabled={busy || (current.jstUnsure && !jstChecked[current.id])} onClick={sendOne}><Send size={18} aria-hidden="true" />ส่งใหม่</button>
                 </>}

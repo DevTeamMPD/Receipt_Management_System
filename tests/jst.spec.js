@@ -196,3 +196,14 @@ test('staff do not see either JST setting', async ({ page }) => {
   await expect(page.getByRole('dialog').getByText('LINE')).not.toHaveCount(0);
   await expect(page.getByRole('dialog').getByText('ชื่อลูกค้าใน JST ของแต่ละสาขา')).toHaveCount(0);
 });
+
+test('an unsure order can be reopened only after the JST check', async ({ page }) => {
+  const { api, r } = await openWith(page, add => ({ r: add({ customer_name: 'ไม่แน่ใจแก้', jst_status: 'manual_required', jst_step: 'submitting', jst_error: 'บอทหยุดระหว่างกดยืนยันใน JST' }) }));
+  await row(page, 'ไม่แน่ใจแก้').getByRole('button', { name: /ไม่แน่ใจแก้/ }).click();
+  const reopen = page.getByRole('button', { name: 'ย้อนกลับไปแก้ไข' });
+  await expect(reopen).toBeDisabled();
+  await page.getByLabel(`ตรวจใน JST แล้ว ไม่มีบิล ${r.code}`).check();
+  await reopen.click();
+  await expect(page.getByRole('status').filter({ hasText: 'ย้อนกลับมาแก้ไขได้แล้ว' })).toBeVisible();
+  expect(dbRow(api, r)).toMatchObject({ review_status: 'needs_review', jst_status: 'none' });
+});

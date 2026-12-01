@@ -2,7 +2,7 @@ import { ApiError, supabase } from './supabase.js';
 import { COOKIE, parseCookies, decodeSession, tokenExpiry, setCookie, clearCookie } from './session.js';
 import { ocrStatus, parseImageDataUrl, OCR_CHOICES } from './ocr/handler.js';
 import { applyOcrSetting } from './ocrSetting.js';
-import { BRANCH_MAX, ORDER_SELECT, cleanBranchName, loadBranchInfo, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
+import { BRANCH_MAX, ORDER_SELECT, cleanBranchName, jstUnsure, loadBranchInfo, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
 import { BUCKET, OCR_FIELD_KEYS, dupCodeOf, findDuplicate, insertOrder, itemRowsFromOcr, logEvent, logOcrRun, needsCheckFor, ocrDataColumns, readImage } from './orderCreate.js';
 import { loadSkuMemory, rememberSkus } from './sku.js';
 import { validate } from '../src/validation.js';
@@ -182,9 +182,19 @@ async function transition(ctx) {
     const errors = validate(mapRow(cur[0]));
     if (Object.keys(errors).length) throw new ApiError(422, 'ข้อมูลยังไม่ครบหรือไม่ถูกต้อง', { fields: errors });
   }
+  // ใบที่บอทหยุดระหว่างกดยืนยันใน JST อาจมีบิลแล้ว — ย้อนกลับไปแก้ได้หลังติ๊กว่าตรวจใน JST แล้วเท่านั้น (ไม่งั้นป้ายเตือนหายแล้วส่งซ้ำได้)
+  // (version ในเงื่อนไข PATCH กันกรณีสถานะเปลี่ยนระหว่างอ่านกับเขียน)
+  let checkedJst = false;
+  if (ctx.params.action === 'reopen') {
+    const cur = (await ctx.db.rest(ctx.auth.token, 'GET', `receipt_orders?select=id,review_status,jst_status,jst_step,version&id=eq.${id}&limit=1`))?.[0];
+    if (cur && cur.version === version && jstUnsure(cur)) {
+      if (ctx.body?.checked !== true) throw new ApiError(409, 'ใบนี้อาจลง JST ไปแล้ว — ตรวจใน JST ก่อน แล้วติ๊ก "ตรวจใน JST แล้ว ไม่มีบิล"', { code: 'unsure' });
+      checkedJst = true;
+    }
+  }
   const rows = await ctx.db.rest(ctx.auth.token, 'PATCH', `receipt_orders?id=eq.${id}&version=eq.${version}&${t.from}`, { body: set, prefer: 'return=representation' });
   if (!rows?.length) throw new ApiError(409, 'ใบนี้ถูกแก้หรือเปลี่ยนสถานะไปแล้ว กรุณาโหลดใหม่', { code: 'conflict' });
-  await logEvent(ctx, id, t.event, ctx.params.action === 'reject' ? { reason_given: true } : {});
+  await logEvent(ctx, id, t.event, ctx.params.action === 'reject' ? { reason_given: true } : checkedJst ? { checked_jst: true } : {});
   const r = rows[0];
   const m = mapRow(r);
   return ok({ order: { id: r.id, status: m.status, version: r.version, rejectReason: r.reject_reason || '', jstStatus: m.jstStatus, jstOrderNo: m.jstOrderNo, jstError: m.jstError, jstStep: m.jstStep, jstUnsure: m.jstUnsure } });
