@@ -9,10 +9,15 @@ import { validate } from '../src/validation.js';
 import { timingSafeEqual } from 'node:crypto';
 import { MAX_ATTEMPTS, claimWaitingForGroup, processDueInbox, processNow } from './lineIngest.js';
 import { branchFromGroupName, lineClient, lineConfigured } from './line.js';
+import { jstOrderNoFrom, sendToJst } from './jst.js';
 
 const EDIT_LOG_WINDOW_MS = 5 * 60 * 1000;
 const PENDING = 'review_status=in.(needs_review,needs_check)&jst_status=eq.none';
 const CONFIRMED = 'review_status=eq.confirmed&jst_status=eq.none';
+// ย้อนกลับไปแก้ได้ทั้งตอนรอส่งและตอน "ต้องลงเอง" — ไม่ได้ตอนบอทกำลังลง (running) หรือลงแล้ว
+const REOPENABLE = 'review_status=eq.confirmed&jst_status=in.(none,queued,manual_required,failed)';
+const MARKABLE = 'review_status=eq.confirmed&jst_status=in.(none,manual_required,failed)';
+const JST_RESET = { jst_status: 'none', jst_step: null, jst_error: null, jst_attempts: 0 };
 
 const ok = (body, status = 200) => ({ status, body });
 const asVersion = v => { if (!Number.isInteger(v) || v < 1) throw new ApiError(422, 'ไม่พบเลขเวอร์ชันของใบ กรุณาโหลดใหม่'); return v; };
@@ -159,8 +164,9 @@ const TRANSITIONS = {
       return { review_status: 'rejected', reject_reason: reason, reviewed_by: ctx.auth.user.id, reviewed_at: ctx.now.toISOString() };
     },
   },
-  reopen: { from: CONFIRMED, event: 'reopened', set: () => ({ review_status: 'needs_review', reviewed_by: null, reviewed_at: null }) },
-  'jst-done': { from: CONFIRMED, event: 'jst_marked_done', set: () => ({ jst_status: 'succeeded' }) },
+  reopen: { from: REOPENABLE, event: 'reopened', set: () => ({ review_status: 'needs_review', reviewed_by: null, reviewed_at: null, ...JST_RESET }) },
+  'jst-done': { from: MARKABLE, event: 'jst_marked_done', set: ctx => ({ jst_status: 'succeeded', jst_order_no: jstOrderNoFrom(ctx.body), jst_finished_at: ctx.now.toISOString() }) },
+  'jst-cancel': { from: 'review_status=eq.confirmed&jst_status=eq.queued', event: 'jst_cancelled', set: () => ({ ...JST_RESET }) },
 };
 
 async function transition(ctx) {
@@ -179,7 +185,8 @@ async function transition(ctx) {
   if (!rows?.length) throw new ApiError(409, 'ใบนี้ถูกแก้หรือเปลี่ยนสถานะไปแล้ว กรุณาโหลดใหม่', { code: 'conflict' });
   await logEvent(ctx, id, t.event, ctx.params.action === 'reject' ? { reason_given: true } : {});
   const r = rows[0];
-  return ok({ order: { id: r.id, status: mapRow(r).status, version: r.version, rejectReason: r.reject_reason || '' } });
+  const m = mapRow(r);
+  return ok({ order: { id: r.id, status: m.status, version: r.version, rejectReason: r.reject_reason || '', jstStatus: m.jstStatus, jstOrderNo: m.jstOrderNo, jstError: m.jstError, jstStep: m.jstStep, jstUnsure: m.jstUnsure } });
 }
 
 // ลบใบที่ดึงมาผิด: ได้เฉพาะใบที่ยังรอตรวจ (ฐานข้อมูลบังคับซ้ำด้วย policy) — บันทึกเหตุการณ์ก่อน แล้วค่อยลบแถวและรูป
@@ -351,7 +358,8 @@ const ROUTES = [
   ['GET', /^\/api\/orders$/, listOrders],
   ['POST', /^\/api\/orders$/, createOrder],
   ['PATCH', /^\/api\/orders\/(?<id>[^/]+)$/, saveOrder],
-  ['POST', /^\/api\/orders\/(?<id>[^/]+)\/(?<action>confirm|reject|reopen|jst-done)$/, transition],
+  ['POST', /^\/api\/orders\/(?<id>[^/]+)\/(?<action>confirm|reject|reopen|jst-done|jst-cancel)$/, transition],
+  ['POST', /^\/api\/jst\/send$/, sendToJst],
   ['POST', /^\/api\/orders\/(?<id>[^/]+)\/ocr$/, retryOcr],
   ['DELETE', /^\/api\/orders\/(?<id>[^/]+)$/, deleteOrder],
   ['GET', /^\/api\/line\/groups$/, lineGroups],

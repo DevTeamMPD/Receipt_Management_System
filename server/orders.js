@@ -67,10 +67,16 @@ export function sanitizeItems(items) {
 
 export const ORDER_SELECT = 'select=*,receipt_order_items(position,product,size,color,sku)&receipt_order_items.order=position.asc';
 
+// สถานะคิว JST ที่ต้องให้คนจัดการ ('failed' เป็นค่าเก่า ไม่ถูกเขียนแล้ว — ถือเหมือน manual_required)
+const JST_MANUAL = ['manual_required', 'failed'];
+
 export function statusOf(r) {
   if (r.review_status === 'rejected') return 'rejected';
   if (r.jst_status === 'succeeded') return 'done';
-  if (r.review_status === 'confirmed') return 'confirmed';
+  if (r.review_status === 'confirmed') {
+    if (r.jst_status === 'queued' || r.jst_status === 'running') return r.jst_status;
+    return JST_MANUAL.includes(r.jst_status) ? 'manual' : 'confirmed';
+  }
   return r.review_status === 'needs_check' || r.ocr_status === 'failed' ? 'check' : 'review';
 }
 
@@ -85,5 +91,12 @@ export function mapRow(r, imageUrl = '', codeById = {}) {
     branch: r.branch, source: r.source || 'upload', sender: r.sender_name || '', receivedAt: r.received_at, confidence: r.ocr_confidence, uncertain: r.ocr_uncertain || [],
     ocrProvider: r.ocr_provider || '', ocrStatus: r.ocr_status, ocrRaw: r.ocr_raw_text || '', ocrOriginal: r.ocr_original || null,
     duplicateOf: (r.duplicate_of && codeById[r.duplicate_of]) || '', rejectReason: r.reject_reason || '', status: statusOf(r), version: r.version, imageUrl,
+    jstStatus: r.jst_status || 'none', jstStep: r.jst_step || '', jstError: r.jst_error || '', jstOrderNo: r.jst_order_no || '', jstTotal: num(r.jst_total),
+    jstAttempts: r.jst_attempts || 0, jstUnsure: jstUnsure(r),
   };
 }
+
+// บอทหยุดหลังเริ่มกดยืนยันใน JST — ไม่รู้ว่าบิลเข้าแล้วหรือยัง ต้องให้คนตรวจใน JST ก่อนส่งใหม่
+export const jstUnsure = r => r.review_status === 'confirmed' && JST_MANUAL.includes(r.jst_status) && r.jst_step === 'submitting';
+// ส่งเข้าคิวได้: ยืนยันแล้วและยังไม่เคยส่ง หรือ "ต้องลงเอง" (แบบไม่แน่ใจต้องติ๊กว่าตรวจใน JST แล้ว — ตรวจแยกที่ API)
+export const jstSendable = r => r.review_status === 'confirmed' && (r.jst_status === 'none' || JST_MANUAL.includes(r.jst_status));

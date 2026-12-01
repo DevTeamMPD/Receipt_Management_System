@@ -23,6 +23,7 @@ export function fakeSupabase() {
     if (v === 'not.is.null') return row[k] != null;
     if (!(k in row)) return true;
     if (v.startsWith('gte.')) return String(row[k]) >= v.slice(4);
+    if (v.startsWith('lt.')) return row[k] != null && String(row[k]) < v.slice(3);
     if (v.startsWith('eq.')) return String(row[k]) === v.slice(3);
     if (v.startsWith('neq.')) return String(row[k]) !== v.slice(4);
     if (v.startsWith('in.(')) return v.slice(4, -1).split(',').includes(String(row[k]));
@@ -155,6 +156,7 @@ export function makeRow(over = {}) {
     bill_number: `OD-${counter}`, order_date: '2026-11-24', total: 1290, customer_name: `ลูกค้า ${counter}`, phone: '0812345678',
     address: '1 ซอยทดสอบ', sub_district: 'บางนา', district: 'บางนา', province: 'กรุงเทพมหานคร', postcode: '10260', ship_date: null, remark: '',
     pos_number: '', pos_total: null, ocr_provider: 'gemini', ocr_confidence: 96, ocr_uncertain: [], ocr_original: null, ocr_raw_text: '{"raw":true}',
-    duplicate_of: null, version: 1, created_at: NOW.toISOString(), ...over,
+    duplicate_of: null, version: 1, created_at: NOW.toISOString(),
+    jst_step: null, jst_error: null, jst_attempts: 0, jst_order_no: null, jst_total: null, jst_queued_at: null, jst_started_at: null, jst_finished_at: null, ...over,
   };
 }
