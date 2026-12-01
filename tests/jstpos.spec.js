@@ -47,3 +47,13 @@ test('customerChosen reads the JST breadcrumb', async ({ page }) => {
   await page.setContent(`<div class="breadcrumb"><button> Moderntrade </button><button> ${NAME} </button><button> เลือกสินค้า </button></div>`);
   expect(await customerChosen(page.mainFrame(), NAME)).toBe(true);
 });
+
+test('JST success message after confirm is read as success with the booking number', async () => {
+  const { readSubmitMessage } = await import('../worker/src/jstPos.js');
+  // JST ใช้ "ํา" (นิคหิต+สระอา) ในข้อความจริง — ต้องรับทั้งสองแบบ
+  expect(readSubmitMessage('ส่งสําเร็จ หมายเลขจอง:304720')).toEqual({ ok: true, orderNo: '304720' });
+  expect(readSubmitMessage('ส่งสำเร็จ หมายเลขจอง : 1234567')).toEqual({ ok: true, orderNo: '1234567' });
+  expect(readSubmitMessage('บันทึกสำเร็จ')).toEqual({ ok: true, orderNo: '' });
+  expect(readSubmitMessage('กรุณาเลือกลูกค้าก่อน')).toEqual({ ok: false, orderNo: '' });
+  expect(readSubmitMessage('')).toEqual({ ok: false, orderNo: '' });
+});

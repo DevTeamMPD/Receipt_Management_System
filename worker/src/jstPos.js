@@ -101,8 +101,26 @@ async function errorToast(page, f) {
   }
   return '';
 }
+// ข้อความใด ๆ ของ JST ที่มองเห็นอยู่ (สำเร็จ/เตือน/ผิดพลาด)
+async function anyToast(page, f) {
+  for (const fr of [page.mainFrame(), f]) {
+    const msg = await fr.evaluate(() => [...document.querySelectorAll('.j-message, .el-message')]
+      .filter(e => e.getBoundingClientRect().height > 0).map(e => (e.innerText || '').trim()).filter(Boolean)[0] || '').catch(() => '');
+    if (msg) return msg;
+  }
+  return '';
+}
+
+// ข้อความหลังกดยืนยัน: "ส่งสําเร็จ หมายเลขจอง:304720" (JST เขียน "ํา" แยกตัว) → สำเร็จ + เลขจอง
+export function readSubmitMessage(text) {
+  const t = String(text || '');
+  const ok = /ส(?:ำ|ํา)เร็จ/.test(t);
+  const m = /หมายเลขจอง\s*[:：]\s*(\d+)/.exec(t);
+  return { ok, orderNo: ok && m ? m[1] : '' };
+}
+
 async function closeToasts(page) {
-  await page.evaluate(() => document.querySelectorAll('.j-message--error, .j-message--warning').forEach(e => e.remove())).catch(() => {});
+  await page.evaluate(() => document.querySelectorAll('.j-message').forEach(e => e.remove())).catch(() => {});
 }
 
 async function cartQty(f) {
@@ -279,19 +297,25 @@ export async function enterOrder(page, order, { onStep, dryRun = false, shotPath
     try { answers.push(await r.json()); } catch { /* ไม่ใช่ JSON */ }
   };
   await closeToasts(page);
+  let toastNo = '';
   page.on('response', onResponse);
   try {
     await f.locator('#submitBtn').click();
     const end = Date.now() + 30_000;
     for (;;) {
       await page.waitForTimeout(1000);
-      const err = await errorToast(page, f);
-      if (err) throw new JstError(`JST แจ้งหลังกดยืนยัน: ${err.slice(0, 120)}`);
+      // JST ตอบด้วยกล่องข้อความเดียวกันทั้งสำเร็จและผิดพลาด เช่น "ส่งสําเร็จ หมายเลขจอง:304720" (เห็นจริงกับใบแรก 2026-12-01)
+      const msg = await anyToast(page, f);
+      if (msg) {
+        const r = readSubmitMessage(msg);
+        if (r.ok) { toastNo = r.orderNo; break; }
+        throw new JstError(`JST แจ้งหลังกดยืนยัน: ${msg.slice(0, 120)}`);
+      }
       if (!(await f.locator('#submitBtn').isVisible().catch(() => false))) break; // ฟอร์มปิด = บันทึกแล้ว
       if (Date.now() > end) throw new JstError('กดยืนยันแล้ว JST ไม่ตอบภายใน 30 วินาที');
     }
   } finally { page.off('response', onResponse); }
-  const orderNo = answers.map(orderNoFrom).find(Boolean) || '';
+  const orderNo = toastNo || answers.map(orderNoFrom).find(Boolean) || '';
   log(`submit answers: ${answers.length} · keys ${JSON.stringify(answers.map(a => Object.keys(a?.data || a || {}).slice(0, 12)))}`);
   return { orderNo, total };
 }
