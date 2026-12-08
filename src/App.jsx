@@ -593,33 +593,33 @@ export default function App() {
                   {isPending(current.status) && warn.map(w => <div className="banner warn" key={w.key}><TriangleAlert size={18} aria-hidden="true" /><div><strong>ยอดไม่ตรงกับใบเสร็จ</strong><br />ใบสั่งซื้อ ฿{money(current.total)} · ใบเสร็จ ฿{money(current.posTotal)} · ต่างกัน ฿{money(Math.abs(w.diff))} (อาจเป็นส่วนลด) — ตรวจแล้วจึงยืนยันได้</div></div>)}
 
                   <fieldset><legend>ข้อมูลบิล</legend>
-                    <div className="grid2">
+                    <div className="grid2 grid-bill">
                       <TextField label="เลขที่บิล" required value={current.billNumber} onChange={v => update(current.id, 'billNumber', v)} locked={locked} error={err('billNumber')} unsure={unsure('billNumber')} />
-                      <ThaiDateField key={`${current.id}-od`} label="วันที่สั่งซื้อ" value={current.orderDate} onChange={v => update(current.id, 'orderDate', v)} locked={locked} error={err('orderDate')} />
                       <TextField label="ยอดรวม (บาท)" required inputMode="decimal" value={current.total} onChange={v => update(current.id, 'total', v.replace(/[^\d.]/g, ''))} locked={locked} error={err('total')} unsure={unsure('total')} className="amount"
                         hint={Number(current.total) > 0 ? `= ฿${money(current.total)}` : undefined} />
+                      <ThaiDateField key={`${current.id}-od`} label="วันที่สั่งซื้อ" value={current.orderDate} onChange={v => update(current.id, 'orderDate', v)} locked={locked} error={err('orderDate')} />
                       <ThaiDateField key={`${current.id}-sd`} label="วันที่ต้องการจัดส่งพิเศษ" optional value={current.shipDate} onChange={v => update(current.id, 'shipDate', v)} locked={locked} error={err('shipDate')} />
+                      <TextField label="หมายเหตุ (ถ้ามี)" className="wide remark-field" value={current.remark} onChange={v => update(current.id, 'remark', v)} locked={locked} />
                     </div>
                   </fieldset>
 
                   {/* เรียงช่องตามหน้า POS ของ JST: ชื่อผู้รับ → จังหวัด/เขต/แขวง → รายละเอียดที่อยู่ → เบอร์โทร → รหัสไปรษณีย์ */}
                   <fieldset className="jst-like"><legend>ผู้รับและที่อยู่จัดส่ง</legend>
-                    <p className="hint jst-like-note">เรียงช่องแบบเดียวกับหน้า POS ของ JST</p>
-                    <div className="stack">
-                      <TextField label="ชื่อผู้รับ (ชื่อลูกค้า)" required value={current.customerName} onChange={v => update(current.id, 'customerName', v)} locked={locked} error={err('customerName')} unsure={unsure('customerName')} />
+                    <div className="grid2 grid-recv">
+                      <TextField label="ชื่อผู้รับ (ชื่อลูกค้า)" className="wide" required value={current.customerName} onChange={v => update(current.id, 'customerName', v)} locked={locked} error={err('customerName')} unsure={unsure('customerName')} />
+                      <TextField label="เบอร์โทรศัพท์" required inputMode="tel" maxLength={10} value={current.phone} onChange={v => update(current.id, 'phone', v.replace(/\D/g, ''))} locked={locked} error={err('phone')} unsure={unsure('phone')} />
+                      <TextField label="รหัสไปรษณีย์" required inputMode="numeric" maxLength={5} value={current.postcode} onChange={v => update(current.id, 'postcode', v.replace(/\D/g, ''))} locked={locked} error={err('postcode')} unsure={unsure('postcode')} />
+                    </div>
+                    <div className="grid-addr">
                       <AreaField key={`${current.id}-area`} province={current.province} district={current.district} subDistrict={current.subDistrict} postcode={current.postcode} locked={locked}
                         error={err('province') || err('district') || err('subDistrict')} unsure={unsure('province') || unsure('district') || unsure('subDistrict')}
                         onPick={a => Object.entries(a).forEach(([k, v]) => { if (v !== undefined && v !== current[k]) update(current.id, k, v); })} />
                       <TextField label="รายละเอียดที่อยู่ (บ้านเลขที่ / หมู่บ้าน / ซอย / ถนน)" required multiline value={current.address} onChange={v => update(current.id, 'address', v.replace(/\n/g, ' '))} locked={locked} error={err('address')} unsure={unsure('address')} />
-                      <div className="grid2">
-                        <TextField label="เบอร์โทรศัพท์" required inputMode="tel" maxLength={10} value={current.phone} onChange={v => update(current.id, 'phone', v.replace(/\D/g, ''))} locked={locked} error={err('phone')} unsure={unsure('phone')} />
-                        <TextField label="รหัสไปรษณีย์" required inputMode="numeric" maxLength={5} value={current.postcode} onChange={v => update(current.id, 'postcode', v.replace(/\D/g, ''))} locked={locked} error={err('postcode')} unsure={unsure('postcode')} />
-                      </div>
-                      {current.address && current.province && <div className="jst-preview" aria-live="polite">
-                        <span className="label">ที่อยู่ที่จะกรอกใน JST</span>
-                        <p>{jstAddressLine(current)}</p>
-                      </div>}
                     </div>
+                    {current.address && current.province && <div className="jst-preview" aria-live="polite">
+                      <span className="label">ที่อยู่ที่จะกรอกใน JST</span>
+                      <p>{jstAddressLine(current)}</p>
+                    </div>}
                   </fieldset>
 
                   <fieldset><legend>รายการสินค้า</legend>
@@ -635,14 +635,13 @@ export default function App() {
                         value={it.sku || ''} title={it.sku || undefined} readOnly={locked} onChange={e => setItem(i, 'sku', e.target.value)} />
                       <button type="button" className="icon-btn danger" aria-label={`ลบรายการ ${i + 1}`} disabled={locked} onClick={() => update(current.id, 'items', current.items.filter((_, j) => j !== i))}><Trash2 size={18} /></button>
                     </div>)}
-                    {autoSkus > 0 && <p className="hint sku-hint" role="status"><Check size={14} aria-hidden="true" />เติม SKU ที่เคยกรอกไว้ให้ {autoSkus} รายการ (ช่องสีเขียว) — ตรวจแล้วแก้ได้ถ้าไม่ตรง</p>}
-                    {!locked && current.items.length > 0 && autoSkus === 0 && <p className="hint sku-hint">กรอก SKU ครั้งเดียว ระบบจะจำตาม สินค้า + ขนาด + สี แล้วเติมให้ใบถัดไปเอง</p>}
-                    <button type="button" className="btn outline add" disabled={locked} onClick={() => update(current.id, 'items', [...current.items, emptyItem()])}><Plus size={18} aria-hidden="true" />เพิ่มรายการสินค้า</button>
+                    <div className="items-foot">
+                      {autoSkus > 0 && <p className="hint sku-hint" role="status"><Check size={14} aria-hidden="true" />เติม SKU ที่เคยกรอกไว้ให้ {autoSkus} รายการ (ช่องสีเขียว) — ตรวจแล้วแก้ได้ถ้าไม่ตรง</p>}
+                      {!locked && current.items.length > 0 && autoSkus === 0 && <p className="hint sku-hint">กรอก SKU ครั้งเดียว ระบบจะจำตาม สินค้า + ขนาด + สี แล้วเติมให้ใบถัดไปเอง</p>}
+                      <button type="button" className="btn outline add" disabled={locked} onClick={() => update(current.id, 'items', [...current.items, emptyItem()])}><Plus size={18} aria-hidden="true" />เพิ่มรายการสินค้า</button>
+                    </div>
                   </fieldset>
 
-                  <fieldset><legend>หมายเหตุ</legend>
-                    <TextField label="หมายเหตุ (ถ้ามี)" value={current.remark} onChange={v => update(current.id, 'remark', v)} locked={locked} />
-                  </fieldset>
                 </form>
               </div>
             </div>
