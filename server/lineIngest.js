@@ -80,10 +80,9 @@ export async function handleLineWebhook({ rawBody, headers = {}, env, fetchImpl 
       const group = await ensureGroup(ctx, groupId);
       if (!group.active) continue;
       // ยังไม่ผูกสาขา: จดไว้แค่รหัสข้อความ (ยังไม่โหลดรูปลูกค้า) — ผูกสาขาเมื่อไหร่ค่อยดึงรูปจาก LINE (claimWaitingForGroup)
-      const inserted = await ctx.db.rest(ctx.auth.token, 'POST', 'receipt_line_inbox', {
-        body: { message_id: String(m.id), group_id: groupId, branch: group.branch || null, sender_user_id: ev.source.userId || null, sent_at: Number.isFinite(ev.timestamp) ? new Date(ev.timestamp).toISOString() : null },
-        prefer: 'resolution=ignore-duplicates,return=representation',
-      });
+      const inserted = await insertInbox(ctx, {
+        message_id: String(m.id), group_id: groupId, branch: group.branch || null, sender_user_id: ev.source.userId || null, sent_at: Number.isFinite(ev.timestamp) ? new Date(ev.timestamp).toISOString() : null,
+      }, m.imageSet);
       if (inserted?.[0] && group.branch) queued.push(inserted[0].id); // ไม่มีแถว = LINE ส่ง webhook ซ้ำ รับไปแล้ว
     } catch (e) { console.error('line event failed', ev?.type, e.code || e.status || e.message); }
   }
@@ -91,68 +90,114 @@ export async function handleLineWebhook({ rawBody, headers = {}, env, fetchImpl 
   return { status: 200, body: { ok: true, queued: queued.length } };
 }
 
+// เซลส่งหลายรูปในข้อความเดียว (เช่น รูปใบสั่งซื้อ + รูปใบเสร็จ) — LINE ใส่ imageSet { id, index, total } ให้ทุกรูปในชุด
+// ยังไม่รัน db/receipt_desk_line_v3.sql (ไม่มีคอลัมน์ image_set_*) = จดแบบรูปเดี่ยวเหมือนเดิม ไม่ทิ้งรูป
+async function insertInbox(ctx, body, imageSet) {
+  const opts = { prefer: 'resolution=ignore-duplicates,return=representation' };
+  const set = imageSet?.id && Number(imageSet.total) > 1
+    ? { image_set_id: String(imageSet.id), image_set_index: Number(imageSet.index) || null, image_set_total: Number(imageSet.total) } : null;
+  if (!set) return ctx.db.rest(ctx.auth.token, 'POST', 'receipt_line_inbox', { body, ...opts });
+  try { return await ctx.db.rest(ctx.auth.token, 'POST', 'receipt_line_inbox', { body: { ...body, ...set }, ...opts }); } catch (e) {
+    if (e.code !== 'PGRST204' && e.code !== '42703') throw e;
+    console.warn('line inbox: image set columns missing — run db/receipt_desk_line_v3.sql');
+    return ctx.db.rest(ctx.auth.token, 'POST', 'receipt_line_inbox', { body, ...opts });
+  }
+}
+
 const mimeOf = path => ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' })[String(path).split('.').pop().toLowerCase()] || 'image/jpeg';
 
+// รอรูปที่เหลือในชุดไม่เกินเท่านี้ (นับจากรูปแรกของชุด) แล้วอ่านเท่าที่มี — LINE ส่งรูปในชุดมาติด ๆ กันภายในไม่กี่วินาที
+export const SET_WAIT_MS = 2 * 60 * 1000;
+const DONE = ['order', 'ignored'];
+const ageOf = (row, now) => now.getTime() - new Date(row.created_at || now).getTime();
+
 // ทำงานกับรูปหนึ่งรูปในกล่องรับรูป — เรียกได้ซ้ำอย่างปลอดภัย (จองแถวด้วยเงื่อนไขสถานะ/จำนวนครั้ง)
+// รูปที่มาเป็นชุด: แถวแรกของชุด (leader) เป็นตัวจองและทำงานแทนทั้งชุด รูปทุกใบในชุดกลายเป็นใบสั่งซื้อใบเดียว
 export async function processInboxItem(ctx, id) {
-  const { db, auth, line, now } = ctx;
+  const { db, auth, now } = ctx;
   const row = (await db.rest(auth.token, 'GET', `receipt_line_inbox?select=*&id=eq.${id}&limit=1`))?.[0];
   if (!row) return 'missing';
   if (!row.branch) return 'waiting'; // กลุ่มยังไม่ผูกสาขา
-  const age = now.getTime() - new Date(row.updated_at || row.created_at || now).getTime();
-  const eligible = (row.status === 'pending') || (row.status === 'failed' && row.attempts < MAX_ATTEMPTS) || (row.status === 'processing' && age > STUCK_AFTER_MS);
+  if (!(row.image_set_id && row.image_set_total > 1)) return processGroup(ctx, row, [row]);
+
+  const sibs = (await db.rest(auth.token, 'GET', `receipt_line_inbox?select=*&group_id=eq.${encodeURIComponent(row.group_id)}&image_set_id=eq.${encodeURIComponent(row.image_set_id)}`) || [])
+    .filter(r => r.branch)
+    .sort((a, b) => (a.image_set_index ?? 99) - (b.image_set_index ?? 99) || String(a.created_at).localeCompare(String(b.created_at)));
+  if (!sibs.some(r => r.id === row.id)) sibs.push(row);
+  const leader = sibs[0];
+  if (DONE.includes(leader.status)) {
+    // รูปมาช้ากว่าที่รอไว้ — ใบของชุดนี้สร้าง/ทิ้งไปแล้ว
+    if (row.id !== leader.id && !DONE.includes(row.status)) await db.rest(auth.token, 'PATCH', `receipt_line_inbox?id=eq.${row.id}&status=in.(pending,failed)`, { body: { status: 'ignored', last_error: 'รูปในชุดมาถึงหลังอ่านชุดนี้ไปแล้ว' } });
+    return 'skipped';
+  }
+  const oldest = Math.max(...sibs.map(r => ageOf(r, now)));
+  if (sibs.length < row.image_set_total && oldest < SET_WAIT_MS) return 'set-waiting'; // cron อ่านเท่าที่มีเมื่อครบเวลารอ
+  return processGroup(ctx, leader, sibs.filter(r => r.id === leader.id || !DONE.includes(r.status)));
+}
+
+// leader = แถวที่จอง · members = ทุกรูปของใบนี้ (รวม leader) เรียงตามลำดับในชุด
+async function processGroup(ctx, leader, members) {
+  const { db, auth, line, now } = ctx;
+  const age = now.getTime() - new Date(leader.updated_at || leader.created_at || now).getTime();
+  const eligible = (leader.status === 'pending') || (leader.status === 'failed' && leader.attempts < MAX_ATTEMPTS) || (leader.status === 'processing' && age > STUCK_AFTER_MS);
   if (!eligible) return 'skipped';
-  const attempt = row.attempts + 1;
-  const claimed = await db.rest(auth.token, 'PATCH', `receipt_line_inbox?id=eq.${id}&status=eq.${row.status}&attempts=eq.${row.attempts}`, { body: { status: 'processing', attempts: attempt }, prefer: 'return=representation' });
+  const attempt = leader.attempts + 1;
+  const claimed = await db.rest(auth.token, 'PATCH', `receipt_line_inbox?id=eq.${leader.id}&status=eq.${leader.status}&attempts=eq.${leader.attempts}`, { body: { status: 'processing', attempts: attempt }, prefer: 'return=representation' });
   if (!claimed?.length) return 'busy';
-  const finish = body => db.rest(auth.token, 'PATCH', `receipt_line_inbox?id=eq.${id}`, { body });
+  const patchRow = (rowId, body) => db.rest(auth.token, 'PATCH', `receipt_line_inbox?id=eq.${rowId}`, { body });
 
   try {
-    let imagePath = row.image_path;
-    let bytes;
-    let mime = mimeOf(imagePath);
-    let senderName = row.sender_name;
-    if (!senderName && row.sender_user_id) senderName = await line.memberName(row.group_id, row.sender_user_id);
-    if (!imagePath) {
+    let senderName = leader.sender_name;
+    if (!senderName && leader.sender_user_id) senderName = await line.memberName(leader.group_id, leader.sender_user_id);
+    // โหลดรูปทุกใบในชุด (เก็บลง storage ครั้งแรก) — รูปที่ LINE ลบไปแล้วข้ามไป ถ้าไม่เหลือสักรูปถือว่าล้มถาวร
+    const photos = [];
+    for (const r of members) {
+      if (r.image_path) { photos.push({ row: r, path: r.image_path, mime: mimeOf(r.image_path), bytes: await db.download(auth.token, BUCKET, r.image_path) }); continue; }
       let content;
-      try { content = await line.content(row.message_id); } catch (e) {
-        // LINE ลบไฟล์แล้ว/ไม่พบ — ลองใหม่ไม่ช่วย
-        await finish({ status: 'failed', attempts: MAX_ATTEMPTS, last_error: `ดาวน์โหลดรูปจาก LINE ไม่ได้ (${e.status || 'network'})` });
-        return 'failed';
+      try { content = await line.content(r.message_id); } catch (e) {
+        const msg = `ดาวน์โหลดรูปจาก LINE ไม่ได้ (${e.status || 'network'})`;
+        if (r.id === leader.id && members.length === 1) { await patchRow(r.id, { status: 'failed', attempts: MAX_ATTEMPTS, last_error: msg }); return 'failed'; }
+        if (r.id !== leader.id) await patchRow(r.id, { status: 'failed', attempts: MAX_ATTEMPTS, last_error: msg });
+        continue;
       }
-      mime = EXT[content.mime] ? content.mime : 'image/jpeg';
-      bytes = content.bytes;
-      imagePath = `line/${row.id}.${EXT[mime]}`;
-      await db.upload(auth.token, BUCKET, imagePath, bytes, mime);
-      await finish({ image_path: imagePath, sender_name: senderName || null });
-    } else {
-      bytes = await db.download(auth.token, BUCKET, imagePath);
+      const mime = EXT[content.mime] ? content.mime : 'image/jpeg';
+      const path = `line/${r.id}.${EXT[mime]}`;
+      await db.upload(auth.token, BUCKET, path, content.bytes, mime);
+      await patchRow(r.id, { image_path: path, sender_name: senderName || null });
+      photos.push({ row: r, path, mime, bytes: content.bytes });
     }
+    if (!photos.length) { await patchRow(leader.id, { status: 'failed', attempts: MAX_ATTEMPTS, last_error: 'ดาวน์โหลดรูปจาก LINE ไม่ได้' }); return 'failed'; }
+    const used = photos.map(p => p.row);
+    const usedOthers = used.filter(r => r.id !== leader.id);
 
     await applyOcrSetting(ctx);
-    const run = ocrStatus(ctx.env).configured ? await readImage(ctx, `data:${mime};base64,${bytes.toString('base64')}`) : null;
+    const dataUrls = photos.map(p => `data:${p.mime};base64,${p.bytes.toString('base64')}`);
+    const run = ocrStatus(ctx.env).configured ? await readImage(ctx, dataUrls.length > 1 ? dataUrls : dataUrls[0]) : null;
     const x = run?.x;
     if (x && !(isBebeplayOrderForm(x) && hasOrderContent(x))) {
       await logOcrRun(ctx, null, ocrStatus(ctx.env).provider, run);
-      try { await db.remove(auth.token, BUCKET, [imagePath]); } catch (e) { console.error('line image cleanup failed', e.code || e.status); }
+      try { await db.remove(auth.token, BUCKET, photos.map(p => p.path)); } catch (e) { console.error('line image cleanup failed', e.code || e.status); }
       const why = x.docType !== 'order_form' ? `ไม่ใช่ใบสั่งซื้อ (${x.docType})`
         : !isBebeplayOrderForm(x) ? `หัวกระดาษไม่ใช่ใบสั่งซื้อ Bebeplay ("${x.formTitle || 'ไม่มีหัวกระดาษ'}")`
           : 'ไม่พบข้อมูลลูกค้า/สินค้าบนรูป (อาจเป็นใบปลิวหรือรูปสินค้า)';
-      await finish({ status: 'ignored', image_path: null, last_error: why.slice(0, 300) });
+      await Promise.all([patchRow(leader.id, { status: 'ignored', image_path: null, last_error: why.slice(0, 300) }), ...usedOthers.map(r => patchRow(r.id, { status: 'ignored', image_path: null, last_error: why.slice(0, 300) }))]);
       return 'ignored';
     }
     if (run && !x && attempt < MAX_ATTEMPTS) {
       await logOcrRun(ctx, null, ocrStatus(ctx.env).provider, run);
-      await finish({ status: 'failed', last_error: String(run.ocrError || 'อ่านรูปไม่สำเร็จ').slice(0, 300) });
+      await patchRow(leader.id, { status: 'failed', last_error: String(run.ocrError || 'อ่านรูปไม่สำเร็จ').slice(0, 300) });
       return 'retry';
     }
     // เป็นใบสั่งซื้อ หรือ OCR ล้มครบจำนวนครั้ง (สร้างใบให้คนตรวจเอง ไม่ทิ้งใบจริง)
-    const { id: orderId } = await insertOrder(ctx, { imagePath, mime, branch: row.branch, source: 'line', senderName: senderName || 'LINE', run });
-    await finish({ status: 'order', order_id: orderId, last_error: x ? null : String(run?.ocrError || '').slice(0, 300) || null });
+    const { id: orderId } = await insertOrder(ctx, {
+      imagePath: photos[0].path, extraImagePaths: photos.slice(1).map(p => p.path), mime: photos[0].mime, branch: leader.branch, source: 'line', senderName: senderName || 'LINE', run,
+    });
+    const done = { status: 'order', order_id: orderId, last_error: x ? null : String(run?.ocrError || '').slice(0, 300) || null };
+    await Promise.all([patchRow(leader.id, done), ...usedOthers.map(r => patchRow(r.id, done))]);
     return 'order';
   } catch (e) {
     console.error('line inbox item failed', e.code || e.status || e.message);
-    await finish({ status: 'failed', last_error: String(e.message || 'error').slice(0, 300) }).catch(() => {});
+    await patchRow(leader.id, { status: 'failed', last_error: String(e.message || 'error').slice(0, 300) }).catch(() => {});
     return 'failed';
   }
 }

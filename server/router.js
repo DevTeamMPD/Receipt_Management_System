@@ -2,7 +2,7 @@ import { ApiError, supabase } from './supabase.js';
 import { COOKIE, parseCookies, decodeSession, tokenExpiry, setCookie, clearCookie } from './session.js';
 import { ocrStatus, parseImageDataUrl, OCR_CHOICES } from './ocr/handler.js';
 import { applyOcrSetting } from './ocrSetting.js';
-import { BRANCH_MAX, ORDER_SELECT, cleanBranchName, jstUnsure, loadBranchInfo, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
+import { BRANCH_MAX, ORDER_SELECT, imagePathsOf, cleanBranchName, jstUnsure, loadBranchInfo, loadBranches, mapRow, sanitizeItems, sanitizePatch, sortBranches } from './orders.js';
 import { BUCKET, OCR_FIELD_KEYS, dupCodeOf, findDuplicate, insertOrder, itemRowsFromOcr, logEvent, logOcrRun, needsCheckFor, ocrDataColumns, readImage } from './orderCreate.js';
 import { loadSkuMemory, rememberSkus } from './sku.js';
 import { validate } from '../src/validation.js';
@@ -76,10 +76,10 @@ async function listOrders(ctx) {
     loadSkuMemory(ctx),
     jstBotStatus(ctx),
   ]);
-  const urls = await ctx.db.sign(ctx.auth.token, BUCKET, rows.map(r => r.image_path).filter(Boolean));
+  const urls = await ctx.db.sign(ctx.auth.token, BUCKET, rows.flatMap(imagePathsOf));
   const codeById = Object.fromEntries(rows.map(r => [r.id, r.code]));
   // skus = SKU ที่จำไว้ (คีย์จาก skuKey) ให้หน้าเว็บเติมใบที่ยังไม่มี SKU
-  return ok({ orders: rows.map(r => mapRow(r, urls[r.image_path] || '', codeById)), skus, jstBot });
+  return ok({ orders: rows.map(r => mapRow(r, urls[r.image_path] || '', codeById, urls)), skus, jstBot });
 }
 
 async function createOrder(ctx) {
@@ -111,13 +111,16 @@ async function retryOcr(ctx) {
   if (!['failed', 'skipped'].includes(cur.ocr_status)) throw new ApiError(409, 'ใบนี้อ่านรูปสำเร็จไปแล้ว', { code: 'conflict' });
   if (!cur.image_path) throw new ApiError(409, 'ใบนี้ไม่มีรูป');
 
-  const bytes = await db.download(auth.token, BUCKET, cur.image_path);
-  const mime = MIME_BY_EXT[cur.image_path.split('.').pop().toLowerCase()] || 'image/jpeg';
-  const run = await readImage(ctx, `data:${mime};base64,${bytes.toString('base64')}`);
+  const paths = imagePathsOf(cur);
+  const dataUrls = await Promise.all(paths.map(async p => {
+    const bytes = await db.download(auth.token, BUCKET, p);
+    return `data:${MIME_BY_EXT[p.split('.').pop().toLowerCase()] || 'image/jpeg'};base64,${bytes.toString('base64')}`;
+  }));
+  const run = await readImage(ctx, dataUrls.length > 1 ? dataUrls : dataUrls[0]);
   await logOcrRun(ctx, id, status.provider, run);
   await logEvent(ctx, id, 'ocr_retried', { ok: !!run.x });
-  const urls = await db.sign(auth.token, BUCKET, [cur.image_path]);
-  if (!run.x) return ok({ order: mapRow(cur, urls[cur.image_path] || ''), ocrError: run.ocrError });
+  const urls = await db.sign(auth.token, BUCKET, paths);
+  if (!run.x) return ok({ order: mapRow(cur, urls[cur.image_path] || '', {}, urls), ocrError: run.ocrError });
 
   const { x } = run;
   const dupId = await findDuplicate(ctx, x, id);
@@ -135,7 +138,7 @@ async function retryOcr(ctx) {
     items = await itemRowsFromOcr(ctx, id, x.items);
     await db.rest(auth.token, 'POST', 'receipt_order_items', { body: items });
   }
-  const order = mapRow({ ...rows[0], receipt_order_items: items }, urls[cur.image_path] || '', dupId ? { [dupId]: await dupCodeOf(ctx, dupId) } : {});
+  const order = mapRow({ ...rows[0], receipt_order_items: items }, urls[cur.image_path] || '', dupId ? { [dupId]: await dupCodeOf(ctx, dupId) } : {}, urls);
   return ok({ order, ocrError: '', filled: Object.keys(fill).length + (items.length && !cur.receipt_order_items?.length ? 1 : 0) });
 }
 
@@ -204,7 +207,7 @@ async function transition(ctx) {
 async function deleteOrder(ctx) {
   const id = asId(ctx.params.id);
   const version = asVersion(ctx.body?.version);
-  const cur = await ctx.db.rest(ctx.auth.token, 'GET', `receipt_orders?select=id,code,bill_number,customer_name,image_path,version,review_status,jst_status&id=eq.${id}&limit=1`);
+  const cur = await ctx.db.rest(ctx.auth.token, 'GET', `receipt_orders?select=*&id=eq.${id}&limit=1`);
   if (!cur?.length) throw new ApiError(404, 'ไม่พบใบนี้');
   const o = cur[0];
   if (o.version !== version) throw new ApiError(409, 'ใบนี้ถูกแก้โดยคนอื่นแล้ว กรุณาโหลดใหม่', { code: 'conflict' });
@@ -212,7 +215,8 @@ async function deleteOrder(ctx) {
   await logEvent(ctx, id, 'deleted', { code: o.code, bill_number: o.bill_number, customer_name: o.customer_name });
   const rows = await ctx.db.rest(ctx.auth.token, 'DELETE', `receipt_orders?id=eq.${id}&version=eq.${version}&${PENDING}`, { prefer: 'return=representation' });
   if (!rows?.length) throw new ApiError(409, 'ใบนี้ถูกแก้หรือเปลี่ยนสถานะไปแล้ว กรุณาโหลดใหม่', { code: 'conflict' });
-  if (o.image_path) { try { await ctx.db.remove(ctx.auth.token, BUCKET, [o.image_path]); } catch (e) { console.error('image cleanup failed', o.image_path, e.code || e.status); } }
+  const paths = imagePathsOf(o);
+  if (paths.length) { try { await ctx.db.remove(ctx.auth.token, BUCKET, paths); } catch (e) { console.error('image cleanup failed', paths[0], e.code || e.status); } }
   return ok({ id, code: o.code });
 }
 

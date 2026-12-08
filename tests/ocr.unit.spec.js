@@ -300,6 +300,23 @@ test('demo provider is refused unless explicitly allowed, and OCR can be switche
   await expect(runOcr({ image: png }, {}, fakeFetch([]))).rejects.toMatchObject({ status: 503 });
 });
 
+test('several photos of one order go to Gemini in one request; Typhoon reads each and joins the text', async () => {
+  const gCalls = [];
+  const g = await runOcr({ images: [png, png] }, { OCR_PROVIDER: 'gemini', GEMINI_API_KEY: 'k', OCR_BACKUP: 'none' }, fakeFetch([{ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(good) }] } }] } }], gCalls), NOW);
+  expect(g.customerName).toBe(good.customerName);
+  expect(gCalls[0].body.contents[0].parts.filter(p => p.inline_data)).toHaveLength(2);
+  const tCalls = [];
+  const t = await typhoonProvider({ dataUrl: png, images: [{ dataUrl: png }, { dataUrl: png }] }, { TYPHOON_API_KEY: 'tk' }, fakeFetch([
+    { json: { choices: [{ message: { content: 'CENTRAL Rcpt 222 - 118151' } }] } },
+    { json: { choices: [{ message: { content: 'ใบรับรายการสั่งซื้อ Central x Bebeplay' } }] } },
+    { json: { choices: [{ message: { content: JSON.stringify({ ...good, docType: 'other', formTitle: '' }) } }] } },
+  ], tCalls));
+  expect(tCalls).toHaveLength(3);
+  expect(t.rawText).toContain('=== PHOTO 2 ===');
+  expect(t.raw).toMatchObject({ docType: 'order_form', formTitle: 'ใบรับรายการสั่งซื้อ Bebeplay' }); // หัวตารางอยู่ในรูปที่ 2
+  await expect(runOcr({ images: [png, png, png, png, png] }, { OCR_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' }, fakeFetch([]))).rejects.toMatchObject({ status: 400 });
+});
+
 test('item quantity comes from the POS receipt; missing or odd values stay blank', () => {
   expect(parseQty('1')).toBe('1');
   expect(parseQty(' 2 x ')).toBe('2');

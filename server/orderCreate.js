@@ -28,9 +28,10 @@ export const OCR_FIELD_KEYS = ['billNumber', 'orderDate', 'customerName', 'phone
 export const needsCheckFor = (x, dupId) => x.uncertain.length > 0 || x.confidence < 80 || x.docType !== 'order_form' || !!dupId;
 
 // อ่านรูปด้วย OCR พร้อมเก็บสถิติ (ไม่โยน error — ล้มเหลวคืน ocrError ให้คนกรอกเอง)
+// image = data URL หนึ่งรูป หรือ array ของหลายรูปที่เป็นใบเดียวกัน
 export async function readImage(ctx, image) {
   const t0 = Date.now();
-  try { return { x: await runOcr({ image }, ctx.env, ctx.fetchImpl, ctx.now), latency: Date.now() - t0 }; } catch (e) {
+  try { return { x: await runOcr(Array.isArray(image) ? { images: image } : { image }, ctx.env, ctx.fetchImpl, ctx.now), latency: Date.now() - t0 }; } catch (e) {
     const httpStatus = e.status || 500;
     return { x: null, ocrError: e instanceof OcrError ? e.message : 'อ่านรูปไม่สำเร็จ', httpStatus, errCode: `http_${httpStatus}`, latency: Date.now() - t0 };
   }
@@ -58,7 +59,8 @@ export async function itemRowsFromOcr(ctx, orderId, ocrItems) {
 }
 
 // run = ผลจาก readImage (null = ไม่ได้ใช้ OCR) · imagePath = รูปที่เก็บไว้แล้ว (LINE) ไม่งั้นอัปโหลด bytes ให้
-export async function insertOrder(ctx, { bytes, mime, imagePath, branch, source, senderName, run }) {
+// extraImagePaths = รูปอื่นของใบเดียวกัน (เช่น รูปใบเสร็จที่ส่งแยก) — ต้องรัน db/receipt_desk_line_v3.sql
+export async function insertOrder(ctx, { bytes, mime, imagePath, extraImagePaths = [], branch, source, senderName, run }) {
   const { db, auth, env } = ctx;
   const id = randomUUID();
   const path = imagePath || `${id}/${randomUUID()}.${EXT[mime] || 'jpg'}`;
@@ -68,7 +70,7 @@ export async function insertOrder(ctx, { bytes, mime, imagePath, branch, source,
   const dupId = await findDuplicate(ctx, x);
   const needsCheck = !!x && needsCheckFor(x, dupId);
   const row = {
-    id, branch, source, sender_name: senderName || null, image_path: path,
+    id, branch, source, sender_name: senderName || null, image_path: path, ...(extraImagePaths.length ? { extra_image_paths: extraImagePaths } : {}),
     ocr_status: x ? 'done' : run ? 'failed' : 'skipped',
     review_status: run && (!x || needsCheck) ? 'needs_check' : 'needs_review',
     ...ocrDataColumns(x),
@@ -80,8 +82,8 @@ export async function insertOrder(ctx, { bytes, mime, imagePath, branch, source,
   if (items.length) await db.rest(auth.token, 'POST', 'receipt_order_items', { body: items });
   if (run) await logOcrRun(ctx, id, status.provider, run);
   await logEvent(ctx, id, 'created', { source, ocr: row.ocr_status });
-  const urls = await db.sign(auth.token, BUCKET, [path]);
-  const order = mapRow({ ...saved, receipt_order_items: items }, urls[path] || '', dupId ? { [dupId]: await dupCodeOf(ctx, dupId) } : {});
+  const urls = await db.sign(auth.token, BUCKET, [path, ...extraImagePaths]);
+  const order = mapRow({ ...saved, receipt_order_items: items }, urls[path] || '', dupId ? { [dupId]: await dupCodeOf(ctx, dupId) } : {}, urls);
   order.items = order.items.map(i => (i.sku ? { ...i, skuAuto: true } : i)); // SKU ตอนสร้างใบมาจากความจำทั้งหมด — ให้หน้าเว็บบอกคนตรวจ
   return { id, order };
 }

@@ -74,7 +74,8 @@ function thinkingConfig(env) {
 
 // ยิงรุ่นเดียวครั้งเดียว (ไม่ลองซ้ำรุ่นเดิม — รุ่นที่ไม่ว่างมักไม่ว่างต่อ ข้ามไปรุ่นถัดไปเร็วกว่า)
 // ถ้ารุ่นไม่รองรับการตั้งระดับการคิด (400) ลองใหม่หนึ่งครั้งโดยไม่ส่งค่านั้น
-async function geminiCall(model, { base64, mime }, env, fetchImpl, b, reserveMs) {
+async function geminiCall(model, { base64, mime, images }, env, fetchImpl, b, reserveMs) {
+  const photos = images?.length ? images : [{ base64, mime }];
   let thinking = thinkingConfig(env);
   for (;;) {
     const t0 = Date.now();
@@ -82,7 +83,7 @@ async function geminiCall(model, { base64, mime }, env, fetchImpl, b, reserveMs)
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: mime, data: base64 } }] }],
+        contents: [{ parts: [{ text: PROMPT }, ...photos.map(p => ({ inline_data: { mime_type: p.mime, data: p.base64 } }))] }],
         // ไม่ส่ง temperature เป็นค่าเริ่มต้น (รุ่น Gemini 3 ขึ้นไปแนะนำให้ใช้ค่ามาตรฐาน) ตั้ง GEMINI_TEMPERATURE ได้ถ้าต้องการ
         generationConfig: {
           responseMimeType: 'application/json', responseSchema: GEMINI_SCHEMA,
@@ -117,7 +118,7 @@ function finalError(errors) {
   return errors[errors.length - 1];
 }
 
-export async function geminiProvider({ base64, mime }, env, fetchImpl = fetch) {
+export async function geminiProvider({ base64, mime, images }, env, fetchImpl = fetch) {
   if (!env.GEMINI_API_KEY) throw new OcrError('ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในเซิร์ฟเวอร์', 503);
   const models = geminiModels(env);
   const b = budget(env);
@@ -129,7 +130,7 @@ export async function geminiProvider({ base64, mime }, env, fetchImpl = fetch) {
       // รุ่นที่ไม่ใช่ตัวสุดท้าย: กันเวลาไว้ให้รุ่นสำรอง (ค่าเริ่มต้น 12 วิ — Flash-Lite อ่านใบจริง ~2 วิ)
       const reserve = i < models.length - 1 ? Number(env.OCR_FALLBACK_RESERVE_MS ?? 12_000) : 0;
       try {
-        const res = await geminiCall(model, { base64, mime }, env, fetchImpl, b, reserve);
+        const res = await geminiCall(model, { base64, mime, images }, env, fetchImpl, b, reserve);
         const data = await res.json();
         const out = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
         if (!out) throw new OcrError('Gemini ไม่ได้ตอบข้อมูลกลับมา (รูปอาจไม่ชัดหรือถูกกรอง)', 502);
@@ -154,11 +155,13 @@ export async function geminiProvider({ base64, mime }, env, fetchImpl = fetch) {
 const DOC_TYPES = ['order_form', 'receipt_only', 'other'];
 const squash = v => String(v || '').toLowerCase().replace(/[\s\u200b.\-_]/g, '');
 const BRAND = /(bebeplay|เบเบ้เพลย์|บีบีเพลย์)/;
+const PHOTO_BREAK = /\n*=== PHOTO \d+ ===\n*/;
 const ORDER_HEAD = /ใบ\s*(?:ส่ง|สั่ง|รับ\s*รายการ\s*สั่ง)\s*ซื้อ(?:\s*สินค้า)?/;
 export function fixTyphoonFields(raw, ocrText) {
   const r = { ...(raw || {}) };
   const text = String(ocrText || '').replace(/<[^>]+>/g, ' ');
-  const head = text.slice(0, 1000); // แบบเก่า: หัวตาราง "ใบรับรายการสั่งซื้อ" อยู่ใต้กล่อง QR/วันที่/เลขบิล
+  // แบบเก่า: หัวตาราง "ใบรับรายการสั่งซื้อ" อยู่ใต้กล่อง QR/วันที่/เลขบิล · หลายรูป = ดูหัวของทุกรูป (ใบสั่งซื้ออาจเป็นรูปที่ 2)
+  const head = text.split(PHOTO_BREAK).map(t => t.slice(0, 1000)).join(' ');
   const headTitle = ORDER_HEAD.exec(head)?.[0].replace(/\s+/g, '');
   if (!DOC_TYPES.includes(r.docType)) {
     const d = `${r.docType || ''}`;
@@ -173,7 +176,7 @@ export function fixTyphoonFields(raw, ocrText) {
 
 // Typhoon OCR คืนเป็นข้อความ (มีตาราง HTML + ☑/☐) จึงต้องมีขั้นที่สองเพื่อดึงฟิลด์
 // ขั้นที่สองใช้ json_object (ลองแล้วเร็วสุด ~2 วิ และไม่ห่อข้อความ)
-export async function typhoonProvider({ dataUrl }, env, fetchImpl = fetch) {
+export async function typhoonProvider({ dataUrl, images }, env, fetchImpl = fetch) {
   const key = env.TYPHOON_API_KEY;
   if (!key) throw new OcrError('ยังไม่ได้ตั้งค่า TYPHOON_API_KEY ในเซิร์ฟเวอร์', 503);
   const base = (env.TYPHOON_BASE_URL || 'https://api.opentyphoon.ai/v1').replace(/\/$/, '');
@@ -184,12 +187,15 @@ export async function typhoonProvider({ dataUrl }, env, fetchImpl = fetch) {
     const data = await res.json();
     return data?.choices?.[0]?.message?.content || '';
   };
-  const ocrText = await call({
+  // Typhoon OCR อ่านทีละรูป — หลายรูปอ่านพร้อมกันแล้วต่อข้อความโดยคั่นด้วย "=== PHOTO n ==="
+  const urls = images?.length ? images.map(i => i.dataUrl) : [dataUrl];
+  const texts = await Promise.all(urls.map(url => call({
     model: env.TYPHOON_OCR_MODEL || 'typhoon-ocr',
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'Extract all text from this image in reading order. Keep handwriting and printed text.' }, { type: 'image_url', image_url: { url: dataUrl } }] }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Extract all text from this image in reading order. Keep handwriting and printed text.' }, { type: 'image_url', image_url: { url } }] }],
     max_tokens: 4096, temperature: 0,
-  });
-  if (!ocrText) throw new OcrError('Typhoon ไม่ได้ตอบข้อมูลกลับมา', 502);
+  })));
+  if (texts.every(t => !t)) throw new OcrError('Typhoon ไม่ได้ตอบข้อมูลกลับมา', 502);
+  const ocrText = texts.length > 1 ? texts.map((t, i) => `=== PHOTO ${i + 1} ===\n${t}`).join('\n\n') : texts[0];
   const structured = await call({
     model: env.TYPHOON_TEXT_MODEL || 'typhoon-v2.5-30b-a3b-instruct',
     messages: [{ role: 'system', content: PROMPT }, { role: 'user', content: `Text read from the photo by OCR:\n\n${ocrText}` }],

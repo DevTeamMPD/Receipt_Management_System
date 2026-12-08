@@ -168,6 +168,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [dialog, setDialog] = useState(null);
   const [photoZoom, setPhotoZoom] = useState(false);
+  const [photoPick, setPhotoPick] = useState({ id: null, i: 0 }); // รูปที่กำลังดู (ใบที่มีหลายรูป เช่น ใบสั่งซื้อ + ใบเสร็จแยกรูป)
   const [newId, setNewId] = useState(null);
   const [mobileView, setMobileView] = useState('list');
   const [phone, setPhone] = useState(readPhone);
@@ -212,7 +213,7 @@ export default function App() {
       mutate(() => fresh.map(o => {
         const l = local.get(o.id);
         const dirty = pending.current[o.id] || inflight.current[o.id];
-        if (l && dirty) return { ...o, ...l, imageUrl: o.imageUrl || l.imageUrl };
+        if (l && dirty) return { ...o, ...l, imageUrl: o.imageUrl || l.imageUrl, imageUrls: o.imageUrls?.length ? o.imageUrls : l.imageUrls };
         // คงเครื่องหมาย "ระบบเติม SKU ให้" ไว้หลังรีเฟรช (เซิร์ฟเวอร์ไม่ได้เก็บเครื่องหมายนี้)
         return l?.items.some(it => it.skuAuto) ? { ...o, items: o.items.map((it, i) => (l.items[i]?.skuAuto && l.items[i].sku === it.sku ? { ...it, skuAuto: true } : it)) } : o;
       }));
@@ -412,7 +413,7 @@ export default function App() {
       if (saves[o.id]?.state === 'conflict' || pending.current[o.id]) { setToast('บันทึกการแก้ไขล่าสุดไม่สำเร็จ ตรวจข้อความด้านล่างก่อน'); return; }
       const fresh = ordersRef.current.find(x => x.id === o.id);
       const r = await api.retryOcr(o.id, fresh.version);
-      mutate(os => os.map(x => (x.id === o.id ? { ...x, ...r.order, imageUrl: r.order.imageUrl || x.imageUrl } : x)));
+      mutate(os => os.map(x => (x.id === o.id ? { ...x, ...r.order, imageUrl: r.order.imageUrl || x.imageUrl, imageUrls: r.order.imageUrls?.length ? r.order.imageUrls : x.imageUrls } : x)));
       setToast(r.ocrError ? `ยังอ่านไม่สำเร็จ: ${r.ocrError}` : `อ่านรูป ${o.code} แล้ว ตรวจช่องสีเหลืองก่อนยืนยัน${r.order.duplicateOf ? ` · อาจซ้ำกับ ${r.order.duplicateOf}` : ''}`);
     } catch (e) {
       if (handleAuthError(e)) return;
@@ -465,6 +466,9 @@ export default function App() {
   const err = k => (showErrors ? errors[k] : undefined);
   const unsure = k => !!current?.uncertain?.includes(k) && !locked;
   const warn = current ? warnings(current) : [];
+  const photos = current ? (current.imageUrls?.length ? current.imageUrls : [current.imageUrl].filter(Boolean)) : [];
+  const photoIdx = photoPick.id === current?.id && photoPick.i < photos.length ? photoPick.i : 0;
+  const photoSrc = photos[photoIdx] || current?.imageUrl || '';
   const errorCount = Object.keys(errors).length;
 
   if (auth.state === 'loading') return <div className="boot" role="status">กำลังโหลด…</div>;
@@ -549,14 +553,17 @@ export default function App() {
             <div className="detail-scroll">
               <div className={`detail-grid${photoZoom && current.imageUrl ? ' photo-zoomed' : ''}`}>
                 <div className="photo-card">
+                  {photos.length > 1 && <div className="photo-tabs" role="group" aria-label="รูปของใบนี้">
+                    {photos.map((_, i) => <button key={i} type="button" className={`btn outline${i === photoIdx ? ' is-on' : ''}`} aria-pressed={i === photoIdx} onClick={() => setPhotoPick({ id: current.id, i })}>รูปที่ {i + 1}</button>)}
+                  </div>}
                   {current.imageUrl && photoZoom
                     ? <div className="photo-inline">
                       <button type="button" className="btn outline photo-inline-close" onClick={() => setPhotoZoom(false)}><X size={18} aria-hidden="true" />ย่อรูปกลับ</button>
-                      <ImageViewer key={current.id} src={current.imageUrl} alt={`ภาพใบสั่งซื้อ ${current.code}`} />
+                      <ImageViewer key={`${current.id}-${photoIdx}`} src={photoSrc} alt={`ภาพใบสั่งซื้อ ${current.code} รูปที่ ${photoIdx + 1}`} />
                     </div>
                     : current.imageUrl
                     ? <button className="photo" aria-label={`ขยายรูปใบสั่งซื้อ ${current.code}`} onClick={() => setPhotoZoom(true)}>
-                      <img src={current.imageUrl} alt={`รูปใบสั่งซื้อ ${current.code}`} onError={() => refresh()} />
+                      <img src={photoSrc} alt={`รูปใบสั่งซื้อ ${current.code}${photos.length > 1 ? ` รูปที่ ${photoIdx + 1}` : ''}`} onError={() => refresh()} />
                       <span className="zoom"><Maximize2 size={16} aria-hidden="true" />คลิกเพื่อซูมข้างฟอร์ม</span>
                     </button>
                     : <div className="photo no-photo"><FileText size={28} aria-hidden="true" />ไม่มีรูป</div>}
@@ -699,7 +706,7 @@ export default function App() {
         <div className="banner warn"><TriangleAlert size={18} aria-hidden="true" />ลบแล้วกู้คืนไม่ได้ ถ้าเป็นใบจริงแต่ไม่ถูกต้อง ให้ใช้ "ปฏิเสธใบนี้" แทน</div>
         <div className="modal-actions"><button className="btn outline" onClick={() => setDialog(null)}>ยกเลิก</button><button className="btn danger" disabled={busy} onClick={removeOrder}><Trash2 size={18} aria-hidden="true" />ลบใบนี้</button></div>
       </> : <p className="modal-desc">ไม่พบใบนี้แล้ว</p>; })()}
-      {dialog.type === 'image' && current && <ImageViewer src={current.imageUrl} alt={`ภาพใบสั่งซื้อ ${current.code}`} />}
+      {dialog.type === 'image' && current && <ImageViewer src={photoSrc} alt={`ภาพใบสั่งซื้อ ${current.code}`} />}
       {dialog.type === 'ocr' && current && <><p className="modal-desc">ข้อความที่ OCR อ่านได้ก่อนแก้ไข แยกจากฟอร์มที่คุณกำลังตรวจ (มีข้อมูลลูกค้า)</p><pre>{current.ocrRaw}</pre></>}
       {dialog.type === 'confirm' && current && <>
         <p className="modal-desc">ตรวจข้อมูลครั้งสุดท้าย เมื่อยืนยันแล้วข้อมูลจะถูกล็อก และใบนี้จะรอลงใน JST เพื่อส่งของให้ลูกค้า</p>

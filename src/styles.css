@@ -145,6 +145,9 @@ select { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; p
 .photo-inline { display: flex; flex-direction: column; gap: 8px; }
 .photo-inline-close { align-self: flex-end; }
 .photo-inline .zoom-box { height: calc(100vh - 330px); min-height: 320px; }
+.photo-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.photo-tabs .btn { min-height: 38px; padding: 0 14px; }
+.photo-tabs .btn.is-on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-dark); font-weight: 600; }
 .photo-note { margin: 0; font-size: 14px; color: var(--ink-2); }
 
 .form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

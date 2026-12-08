@@ -104,7 +104,9 @@ export function statusOf(r) {
 
 const num = v => (v == null ? '' : String(Number(v)));
 
-export function mapRow(r, imageUrl = '', codeById = {}) {
+// urls = ลิงก์ของรูปเพิ่มเติม (extra_image_paths) จาก db.sign — imageUrls = ทุกรูปของใบ เรียงตามลำดับ
+export const imagePathsOf = r => [r.image_path, ...(Array.isArray(r.extra_image_paths) ? r.extra_image_paths : [])].filter(Boolean);
+export function mapRow(r, imageUrl = '', codeById = {}, urls = {}) {
   return {
     id: r.id, code: r.code, billNumber: r.bill_number || '', orderDate: r.order_date || '', customerName: r.customer_name || '', phone: r.phone || '',
     address: r.address || '', subDistrict: r.sub_district || '', district: r.district || '', province: r.province || '', postcode: r.postcode || '',
@@ -113,6 +115,7 @@ export function mapRow(r, imageUrl = '', codeById = {}) {
     branch: r.branch, source: r.source || 'upload', sender: r.sender_name || '', receivedAt: r.received_at, confidence: r.ocr_confidence, uncertain: r.ocr_uncertain || [],
     ocrProvider: r.ocr_provider || '', ocrStatus: r.ocr_status, ocrRaw: r.ocr_raw_text || '', ocrOriginal: r.ocr_original || null,
     duplicateOf: (r.duplicate_of && codeById[r.duplicate_of]) || '', rejectReason: r.reject_reason || '', status: statusOf(r), version: r.version, imageUrl,
+    imageUrls: imageUrl ? [imageUrl, ...(Array.isArray(r.extra_image_paths) ? r.extra_image_paths : []).map(p => urls[p]).filter(Boolean)] : [],
     jstStatus: r.jst_status || 'none', jstStep: r.jst_step || '', jstError: r.jst_error || '', jstOrderNo: r.jst_order_no || '', jstTotal: num(r.jst_total),
     jstAttempts: r.jst_attempts || 0, jstUnsure: jstUnsure(r),
   };

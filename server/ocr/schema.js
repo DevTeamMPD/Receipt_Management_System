@@ -6,9 +6,11 @@ export const EXTRACT_FIELDS = [
 
 export const PROMPT = `You read photos of Thai sales order forms for Bebeplay (a baby-products brand sold at Central / Robinson) for an office team. Return ONLY JSON.
 The photo usually shows a handwritten order form and, next to it, a long printed POS receipt / abbreviated tax invoice (header "CENTRAL").
+Sometimes SEVERAL photos are given for ONE order (for example the order form in one photo and the POS receipt in another, or the receipt photographed in two halves).
+Then read all photos together and return ONE JSON for the order: take the form fields from the form photo and posNumber / posTotal / qty from the receipt photo.
 
-FIRST decide what the photo is:
-- docType "order_form": a paper order form with handwritten customer details and a product table of checkboxes is visible.
+FIRST decide what the photo is (with several photos: what they show together):
+- docType "order_form": a paper order form with handwritten customer details and a product table of checkboxes is visible (in any of the photos).
 - docType "receipt_only": only a POS receipt / tax invoice, no order form.
 - docType "other": anything else — advertising flyers, product posters or brochures (for example a "CENTRAL" poster showing a high chair with a price), product photos, price tags, chat or app screenshots, ID cards, delivery labels. A flyer that only mentions a product or a price is NOT an order form, even when it shows "Central" or a Bebeplay product.
   For "other" and "receipt_only" leave every order-form field "" and items [] — never fill fields from a flyer or poster.
