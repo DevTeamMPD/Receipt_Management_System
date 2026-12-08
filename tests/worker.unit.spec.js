@@ -129,10 +129,10 @@ test('heartbeat and salesperson use the settings table', async () => {
 
 test('buildJstOrder formats the remark and the address, with แขวง/เขต for Bangkok, and falls back to the default customer name', () => {
   const base = makeRow({ branch: 'ขอนแก่น', bill_number: 'B-77', remark: '', customer_name: 'สมหญิง ใจดี', phone: '0812345678', address: 'เลขที่ 99 ถนนศรีจันทร์', sub_district: 'ในเมือง', district: 'เมืองขอนแก่น', province: 'ขอนแก่น', postcode: '40000' });
-  const items = [{ position: 1, sku: ' B2 ' }, { position: 0, sku: 'A1' }];
+  const items = [{ position: 1, sku: ' B2 ', quantity: 3 }, { position: 0, sku: 'A1', quantity: null }];
   const o = buildJstOrder({ ...base, receipt_order_items: items, branch_jst_customer: null }, 'Noppamat.b@mpdgroup.co');
   expect(o).toEqual({
-    customer: 'สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)', skus: ['A1', 'B2'], receiver: 'สมหญิง ใจดี',
+    customer: 'สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)', skus: ['A1', 'B2'], qtys: [1, 3], receiver: 'สมหญิง ใจดี',
     region: { province: 'ขอนแก่น', district: 'เมืองขอนแก่น', subDistrict: 'ในเมือง' },
     addressLine: 'เลขที่ 99 ถนนศรีจันทร์ ต.ในเมือง อ.เมืองขอนแก่น จ.ขอนแก่น 40000',
     phone: '0812345678', postcode: '40000', remark: `${base.code} · บิล B-77`, salesperson: 'Noppamat.b@mpdgroup.co',

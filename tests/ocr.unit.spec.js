@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { parseDateText, parseAmount, parsePhone, normalizeExtraction } from '../server/ocr/normalize.js';
+import { parseDateText, parseAmount, parsePhone, parseQty, normalizeExtraction, hasOrderContent } from '../server/ocr/normalize.js';
 import { geminiModels, geminiProvider, typhoonProvider, parseJsonLoose, OcrError, fixTyphoonFields } from '../server/ocr/providers.js';
 import { runOcr, ocrStatus } from '../server/ocr/handler.js';
 import { resolveThaiAddress } from '../server/ocr/thaiAddress.js';
@@ -300,13 +300,58 @@ test('demo provider is refused unless explicitly allowed, and OCR can be switche
   await expect(runOcr({ image: png }, {}, fakeFetch([]))).rejects.toMatchObject({ status: 503 });
 });
 
+test('several photos of one order go to Gemini in one request; Typhoon reads each and joins the text', async () => {
+  const gCalls = [];
+  const g = await runOcr({ images: [png, png] }, { OCR_PROVIDER: 'gemini', GEMINI_API_KEY: 'k', OCR_BACKUP: 'none' }, fakeFetch([{ json: { candidates: [{ content: { parts: [{ text: JSON.stringify(good) }] } }] } }], gCalls), NOW);
+  expect(g.customerName).toBe(good.customerName);
+  expect(gCalls[0].body.contents[0].parts.filter(p => p.inline_data)).toHaveLength(2);
+  const tCalls = [];
+  const t = await typhoonProvider({ dataUrl: png, images: [{ dataUrl: png }, { dataUrl: png }] }, { TYPHOON_API_KEY: 'tk' }, fakeFetch([
+    { json: { choices: [{ message: { content: 'CENTRAL Rcpt 222 - 118151' } }] } },
+    { json: { choices: [{ message: { content: 'ใบรับรายการสั่งซื้อ Central x Bebeplay' } }] } },
+    { json: { choices: [{ message: { content: JSON.stringify({ ...good, docType: 'other', formTitle: '' }) } }] } },
+  ], tCalls));
+  expect(tCalls).toHaveLength(3);
+  expect(t.rawText).toContain('=== PHOTO 2 ===');
+  expect(t.raw).toMatchObject({ docType: 'order_form', formTitle: 'ใบรับรายการสั่งซื้อ Bebeplay' }); // หัวตารางอยู่ในรูปที่ 2
+  await expect(runOcr({ images: [png, png, png, png, png] }, { OCR_PROVIDER: 'gemini', GEMINI_API_KEY: 'k' }, fakeFetch([]))).rejects.toMatchObject({ status: 400 });
+});
+
+test('item quantity comes from the POS receipt; missing or odd values stay blank', () => {
+  expect(parseQty('1')).toBe('1');
+  expect(parseQty(' 2 x ')).toBe('2');
+  expect(parseQty('๓')).toBe('3');
+  expect(parseQty('')).toBe('');
+  expect(parseQty('0')).toBe('');
+  expect(parseQty('1.5')).toBe('');
+  expect(parseQty(undefined)).toBe('');
+  const x = normalizeExtraction({ ...good, items: [{ product: 'ของเล่น สไลเดอร์', size: '', color: 'เทา ขาว', qty: '1' }, { product: 'แผ่นเสริมสไลเดอร์', size: '', color: '' }] }, NOW);
+  expect(x.items.map(i => i.qty)).toEqual(['1', '']);
+});
+
+test('a flyer with nothing written on it has no order content', () => {
+  const empty = normalizeExtraction({ docType: 'order_form', formTitle: 'ใบส่งซื้อสินค้า Bebeplay', items: [] }, NOW);
+  expect(hasOrderContent(empty)).toBe(false);
+  expect(hasOrderContent(normalizeExtraction(good, NOW))).toBe(true);
+  expect(hasOrderContent(null)).toBe(false);
+});
+
+test('Typhoon: the old form heading "ใบรับรายการสั่งซื้อ Central x Bebeplay" counts as an order form', () => {
+  const r = fixTyphoonFields({ docType: 'อื่นๆ', formTitle: '' }, 'สแกนเพื่อกรอก ชื่อ-ที่อยู่ในการจัดส่ง วันที่สั่งซื้อ 6/5/69 เลขที่บิล RCPT 222-118151 ตัวอย่าง ใบรับรายการสั่งซื้อ Central x Bebeplay');
+  expect(r.docType).toBe('order_form');
+  expect(r.formTitle).toBe('ใบรับรายการสั่งซื้อ Bebeplay');
+});
+
 test('only a Bebeplay order-form header counts for LINE intake', async () => {
   const { isBebeplayOrderForm } = await import('../server/ocr/normalize.js');
   const f = (formTitle, docType = 'order_form') => isBebeplayOrderForm({ docType, formTitle });
   expect(f('ใบส่งซื้อสินค้า Bebeplay')).toBe(true);
   expect(f('ใบสั่งซื้อสินค้า  BEBE PLAY')).toBe(true);
   expect(f('Central x Bebeplay ใบส่งซื้อสินค้า')).toBe(true);
+  expect(f('ตัวอย่าง ใบรับรายการสั่งซื้อ Central x Bebeplay')).toBe(true);
+  expect(f('ใบรับรายการสั่งซื้อ Central x Bebeplay')).toBe(true);
   expect(f('ใบส่งซื้อสินค้า')).toBe(false);
+  expect(f('CENTRAL เก้าอี้ทานข้าวเปลไกว รุ่น 2IN1')).toBe(false);
   expect(f('ใบเสร็จรับเงิน Bebeplay')).toBe(false);
   expect(f('ใบสั่งซื้อสินค้า ร้านอื่น')).toBe(false);
   expect(f('ใบส่งซื้อสินค้า Bebeplay', 'receipt_only')).toBe(false);

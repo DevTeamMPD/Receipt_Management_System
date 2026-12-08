@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import { branchFromGroupName, verifyLineSignature } from '../server/line.js';
 import { MAX_ATTEMPTS, handleLineWebhook, processDueInbox, resetLineServiceSession } from '../server/lineIngest.js';
 import { handle } from '../server/router.js';
+import { imagePathsOf, mapRow } from '../server/orders.js';
 import { fakeSupabase, URL_, ANON, NOW } from './helpers/fakeSupabase.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -37,8 +38,11 @@ function world({ groups = { G1: 'Sales บางนา', G2: 'ทีมขาย
       return { ok: true, status: 200, json: async () => ({ displayName: 'แอน (Sales)' }) };
     }
     if (u.includes('generativelanguage')) {
+      state.photosPerCall = (state.photosPerCall || []).concat(JSON.parse(init.body).contents[0].parts.filter(p => p.inline_data).length);
       if (state.gemini === 'busy') return { ok: false, status: 503, json: async () => ({}) };
-      const raw = state.gemini === 'order' ? ORDER : state.gemini === 'otherForm' ? { ...ORDER, formTitle: 'ใบเสร็จรับเงิน ร้านตัวอย่าง' } : { ...ORDER, docType: 'other' };
+      const FLYER = { ...ORDER, billNumber: '', customerName: '', phone: '', address: '', subDistrict: '', district: '', province: '', postcode: '', items: [], total: '', orderDateText: '' };
+      const OLD = { ...ORDER, formTitle: 'ตัวอย่าง ใบรับรายการสั่งซื้อ Central x Bebeplay' };
+      const raw = { order: ORDER, otherForm: { ...ORDER, formTitle: 'ใบเสร็จรับเงิน ร้านตัวอย่าง' }, flyer: FLYER, oldForm: OLD }[state.gemini] || { ...ORDER, docType: 'other' };
       return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(raw) }] } }] }) };
     }
     return sb.fetchImpl(url, init);
@@ -97,6 +101,70 @@ test('a photo that is not an order form is dropped and its image deleted', async
   expect(w.sb.db.orders).toHaveLength(0);
   expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'ignored', image_path: null });
   expect(w.sb.db.removed).toEqual([expect.stringMatching(/^line\//)]);
+});
+
+test('the old form ("ใบรับรายการสั่งซื้อ Central x Bebeplay", no printed header) is still taken in', async () => {
+  const w = world({ gemini: 'oldForm' });
+  await post(w, [imageEvent('m10')]);
+  expect(w.sb.db.orders).toHaveLength(1);
+  expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'order' });
+});
+
+const setEvent = (id, index, total = 2, setId = 'S1') => {
+  const e = imageEvent(id);
+  e.message.imageSet = { id: setId, index, total };
+  return e;
+};
+
+test('photos sent together (form + receipt in one LINE message) are read together and become one order with both photos', async () => {
+  const w = world();
+  await post(w, [setEvent('s1', 1), setEvent('s2', 2)]);
+  expect(w.sb.db.orders).toHaveLength(1);
+  const [order] = w.sb.db.orders;
+  expect(order.image_path).toMatch(/^line\//);
+  expect(order.extra_image_paths).toEqual([expect.stringMatching(/^line\//)]);
+  expect(order.extra_image_paths[0]).not.toBe(order.image_path);
+  expect(w.state.photosPerCall).toEqual([2]); // อ่านสองรูปในคำขอเดียว
+  expect(w.sb.db.receipt_line_inbox.map(r => [r.status, r.order_id])).toEqual([['order', order.id], ['order', order.id]]);
+  // หน้าเว็บได้ลิงก์ของทั้งสองรูป
+  const urls = Object.fromEntries(imagePathsOf(order).map(p => [p, `u/${p}`]));
+  expect(mapRow(order, urls[order.image_path], {}, urls).imageUrls).toEqual([`u/${order.image_path}`, `u/${order.extra_image_paths[0]}`]);
+});
+
+test('when the photos of a set arrive in separate webhook calls, the first waits and the last one makes the order', async () => {
+  const w = world();
+  await post(w, [setEvent('s3', 2)]);
+  expect(w.sb.db.orders).toHaveLength(0);
+  expect(w.state.photosPerCall).toBeUndefined();
+  await post(w, [setEvent('s4', 1)]);
+  expect(w.sb.db.orders).toHaveLength(1);
+  expect(w.state.photosPerCall).toEqual([2]);
+  expect(w.sb.db.receipt_line_inbox.every(r => r.status === 'order')).toBe(true);
+});
+
+test('a set whose other photo never arrives is read on its own by cron after the wait', async () => {
+  const w = world();
+  await post(w, [setEvent('s5', 1, 2, 'S9')]);
+  expect(w.sb.db.orders).toHaveLength(0);
+  await processDueInbox({ env, fetchImpl: w.fetchImpl, now: new Date(NOW.getTime() + 3 * 60_000) });
+  expect(w.sb.db.orders).toHaveLength(1);
+  expect(w.state.photosPerCall).toEqual([1]);
+  expect(w.sb.db.orders[0].extra_image_paths).toBeUndefined();
+});
+
+test('a set that is not an order form is dropped with all its photos', async () => {
+  const w = world({ gemini: 'other' });
+  await post(w, [setEvent('s6', 1), setEvent('s7', 2)]);
+  expect(w.sb.db.orders).toHaveLength(0);
+  expect(w.sb.db.receipt_line_inbox.map(r => r.status)).toEqual(['ignored', 'ignored']);
+  expect(w.sb.db.removed).toHaveLength(2);
+});
+
+test('a flyer the model calls a Bebeplay order form, but with nothing filled in, is dropped', async () => {
+  const w = world({ gemini: 'flyer' });
+  await post(w, [imageEvent('m11')]);
+  expect(w.sb.db.orders).toHaveLength(0);
+  expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'ignored', image_path: null, last_error: expect.stringContaining('ใบปลิว') });
 });
 
 test('an order form whose header is not "ใบส่งซื้อสินค้า Bebeplay" is dropped too', async () => {

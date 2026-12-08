@@ -175,6 +175,12 @@ test('items can be added and removed and are saved', async ({ page }) => {
   await page.getByLabel('สินค้า 2').fill('สินค้าใหม่');
   await expect(saved(page)).toBeVisible();
   expect(api.sb.db.items.filter(i => i.order_id === api.rows.todo.id).map(i => i.product)).toEqual(['คอกกั้นเด็ก', 'สินค้าใหม่']);
+  // จำนวนชิ้น: ว่างได้ (ไม่มีในใบเสร็จ) · พิมพ์ได้เฉพาะตัวเลข
+  await expect(page.getByLabel('จำนวน 2')).toHaveValue('');
+  await page.getByLabel('จำนวน 2').fill('2ก');
+  await expect(page.getByLabel('จำนวน 2')).toHaveValue('2');
+  await expect(saved(page)).toBeVisible();
+  await expect.poll(() => api.sb.db.items.filter(i => i.order_id === api.rows.todo.id).map(i => i.quantity)).toEqual([null, 2]);
 });
 
 test('Thai date field stores a Gregorian date and rejects impossible dates', async ({ page }) => {
@@ -507,4 +513,18 @@ test('orders already waiting get remembered SKUs when opened; changing the size 
   expect(stored()).toEqual(['', '']);
   // ใบที่ยืนยันแล้ว (ล็อก) ไม่ถูกแตะ
   expect(api.sb.db.events.filter(e => e.order_id === api.rows.confirmed.id)).toHaveLength(0);
+});
+
+test('an order with several photos (form + receipt sent separately) lets staff switch between them', async ({ page }) => {
+  const api = await installApi(page, { seed: false });
+  const { makeRow } = await import('./helpers/fakeSupabase.js');
+  api.sb.db.orders.push(makeRow({ customer_name: 'สองรูป', image_path: 'line/form.jpg', extra_image_paths: ['line/receipt.jpg'] }));
+  await page.route('**/object/sign/**', r => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
+  await page.goto('/');
+  const img = page.locator('.photo img');
+  await expect(img).toHaveAttribute('src', /line\/form\.jpg/);
+  await expect(page.getByRole('button', { name: 'รูปที่ 1' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'รูปที่ 2' }).click();
+  await expect(img).toHaveAttribute('src', /line\/receipt\.jpg/);
+  await expect(page.getByRole('button', { name: 'รูปที่ 2' })).toHaveAttribute('aria-pressed', 'true');
 });

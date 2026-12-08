@@ -2,6 +2,7 @@ import { providers, OcrError } from './providers.js';
 import { HANDWRITTEN_FIELDS, normalizeExtraction } from './normalize.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
+export const MAX_IMAGES = 4;
 
 // OCR_PROVIDER ไม่ตั้ง = ไม่ใช้ OCR (ระบบยังใช้งานได้ ให้คนพิมพ์เอง)
 const KEY_OF = { gemini: 'GEMINI_API_KEY', typhoon: 'TYPHOON_API_KEY' };
@@ -42,8 +43,11 @@ export async function runOcr(body, env, fetchImpl = fetch, now = new Date()) {
   if (status.provider === 'none') throw new OcrError('ยังไม่ได้ตั้งค่า OCR ในเซิร์ฟเวอร์', 503);
   // โหมดสาธิตสร้างข้อมูลสมมติ ต้องเปิดโดยตั้งใจเท่านั้น (ห้ามเปิดในระบบจริง)
   if (status.provider === 'mock' && env.OCR_ALLOW_MOCK !== '1') throw new OcrError('โหมดสาธิตถูกปิดในระบบนี้', 503);
-  const { mime, base64 } = parseImageDataUrl(body?.image);
-  const image = { base64, mime, dataUrl: `data:${mime};base64,${base64}` };
+  // หลายรูปต่อหนึ่งใบได้ (เช่น เซลส่งรูปใบสั่งซื้อกับรูปใบเสร็จแยกกันในข้อความเดียวของ LINE) — โมเดลอ่านรวมเป็นใบเดียว
+  const list = Array.isArray(body?.images) ? body.images : [body?.image];
+  if (!list.length || list.length > MAX_IMAGES) throw new OcrError(`ส่งรูปได้ 1–${MAX_IMAGES} รูปต่อใบ`, 400);
+  const images = list.map(v => { const { mime, base64 } = parseImageDataUrl(v); return { base64, mime, dataUrl: `data:${mime};base64,${base64}` }; });
+  const image = { ...images[0], images };
   const { provider, out } = await withBackup(status, image, env, fetchImpl);
   const { raw, rawText, model, fallback } = out;
   return { provider, model: model || '', fallback: !!fallback, demo: status.demo, rawText, ...normalizeExtraction(raw, now, { alsoUncertain: fallback ? HANDWRITTEN_FIELDS : [] }) };

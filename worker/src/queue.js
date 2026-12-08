@@ -171,6 +171,8 @@ export function buildJstOrder(row, salesperson) {
   return {
     customer: jstCustomerFor(row.branch, row.branch_jst_customer),
     skus: items.map(i => String(i.sku || '').trim()),
+    // จำนวนชิ้นต่อรายการ (จากช่อง "จำนวน" ในหน้าเว็บ) — ว่าง = 1 ชิ้น
+    qtys: items.map(i => (Number.isInteger(i.quantity) && i.quantity > 0 ? i.quantity : 1)),
     receiver: row.customer_name,
     region: { province: row.province, district: row.district, subDistrict: row.sub_district },
     addressLine: `${row.address} ${area} ${row.postcode}`,

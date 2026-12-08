@@ -40,6 +40,13 @@ export function parseAmount(value) {
   return String(Number(t));
 }
 
+// จำนวนชิ้นจากใบเสร็จ POS (เช่น "1 x 1,890.00" → "1") — ไม่มีใบเสร็จ/อ่านไม่ได้ = "" (ไม่เดาเป็น 1)
+export function parseQty(value) {
+  const t = thaiDigits(text(value)).replace(/\s*(x|×|ชิ้น|pcs?)\s*$/i, '');
+  if (!/^\d{1,3}$/.test(t) || Number(t) < 1) return '';
+  return String(Number(t));
+}
+
 export function parsePhone(value) {
   let d = thaiDigits(text(value)).replace(/\D/g, '');
   if (d.startsWith('66') && d.length === 11) d = `0${d.slice(2)}`;
@@ -65,7 +72,7 @@ export function normalizeExtraction(raw, now = new Date(), { alsoUncertain = [] 
     province: text(r.province),
     postcode: thaiDigits(text(r.postcode)).replace(/\D/g, ''),
     shipDate: parseDateText(r.shipDateText, now),
-    items: (Array.isArray(r.items) ? r.items : []).map(i => ({ product: text(i?.product), size: text(i?.size), color: text(i?.color) })).filter(i => i.product || i.size || i.color),
+    items: (Array.isArray(r.items) ? r.items : []).map(i => ({ product: text(i?.product), size: text(i?.size), color: text(i?.color), qty: parseQty(i?.qty) })).filter(i => i.product || i.size || i.color),
     remark: text(r.remark),
     total: parseAmount(r.total),
     posNumber: text(r.posNumber),
@@ -86,11 +93,21 @@ export function normalizeExtraction(raw, now = new Date(), { alsoUncertain = [] 
   return { ...rec, docType, formTitle: text(r.formTitle), uncertain, confidence };
 }
 
-// ใบที่รับจากกลุ่ม LINE ต้องเป็นใบสั่งซื้อของ Bebeplay เท่านั้น — หัวกระดาษต้องมีทั้ง "ใบส่ง/สั่งซื้อสินค้า" และชื่อ Bebeplay
+// ใบที่รับจากกลุ่ม LINE ต้องเป็นใบสั่งซื้อของ Bebeplay เท่านั้น — หัวกระดาษต้องมีทั้งชื่อใบสั่งซื้อและชื่อ Bebeplay
+// ใช้ได้ทั้งแบบใหม่ ("ใบส่งซื้อสินค้า Bebeplay") และแบบเก่า ("ใบรับรายการสั่งซื้อ Central x Bebeplay")
 // (กันใบเสร็จร้านอื่น/ใบสั่งซื้อของแบรนด์อื่นที่ถูกส่งเข้ากลุ่ม)
 const squash = v => String(v || '').toLowerCase().replace(/[\s\u200b.\-_]/g, '');
+export const ORDER_TITLE = /ใบ(ส่ง|สั่ง|รับรายการสั่ง|รับรายการส่ง)ซื้อ/;
 export function isBebeplayOrderForm(x) {
   if (!x || x.docType !== 'order_form') return false;
   const t = squash(x.formTitle);
-  return /ใบ(ส่ง|สั่ง)ซื้อ/.test(t) && /(bebeplay|เบเบ้เพลย์|บีบีเพลย์)/.test(t);
+  return ORDER_TITLE.test(t) && /(bebeplay|เบเบ้เพลย์|บีบีเพลย์)/.test(t);
+}
+
+// ใบสั่งซื้อจริงต้องมีข้อมูลที่เขียนไว้อย่างน้อย 2 อย่าง — กันโมเดลตอบว่า "เป็นใบสั่งซื้อ" กับรูปใบปลิว/โปสเตอร์สินค้า
+// (เคยเจอ: ใบปลิว Central เก้าอี้เปลไกว ผ่านตัวกรองเข้ามาเป็นใบเปล่าทุกช่อง)
+export function hasOrderContent(x) {
+  if (!x) return false;
+  const filled = [x.customerName, x.phone, x.address, x.postcode, x.billNumber, x.total, x.items?.length ? 'items' : ''].filter(Boolean).length;
+  return filled >= 2;
 }

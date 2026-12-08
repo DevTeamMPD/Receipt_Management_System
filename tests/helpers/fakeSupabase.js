@@ -117,7 +117,7 @@ export function fakeSupabase() {
         if (!o || o.version !== body.p_version) return res(400, { code: 'P0001', message: 'version_conflict' });
         if (!['needs_review', 'needs_check'].includes(o.review_status)) return res(400, { code: 'P0001', message: 'locked' });
         Object.assign(o, body.p_fields); o.version += 1;
-        if (body.p_items) { db.items = db.items.filter(i => i.order_id !== o.id).concat(body.p_items.map((i, n) => ({ ...i, order_id: o.id, position: n }))); }
+        if (body.p_items) { db.items = db.items.filter(i => i.order_id !== o.id).concat(body.p_items.map(({ qty, ...i }, n) => ({ ...i, quantity: qty ? Number(qty) : null, order_id: o.id, position: n }))); }
         return res(200, o.version);
       }
     }
