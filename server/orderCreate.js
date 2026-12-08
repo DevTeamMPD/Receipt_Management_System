@@ -53,7 +53,8 @@ export async function dupCodeOf(ctx, dupId) {
 export async function itemRowsFromOcr(ctx, orderId, ocrItems) {
   if (!ocrItems?.length) return [];
   const { items } = fillSkus(ocrItems, await loadSkuMemory(ctx));
-  return items.map((i, n) => ({ order_id: orderId, position: n, product: i.product, size: i.size, color: i.color, sku: i.sku || null }));
+  // quantity = จำนวนชิ้นจากใบเสร็จ POS · ไม่มีใบเสร็จ = null (ช่องว่างในหน้าเว็บ — ต้องรัน db/receipt_desk_qty_v1.sql)
+  return items.map((i, n) => ({ order_id: orderId, position: n, product: i.product, size: i.size, color: i.color, sku: i.sku || null, quantity: i.qty ? Number(i.qty) : null }));
 }
 
 // run = ผลจาก readImage (null = ไม่ได้ใช้ OCR) · imagePath = รูปที่เก็บไว้แล้ว (LINE) ไม่งั้นอัปโหลด bytes ให้

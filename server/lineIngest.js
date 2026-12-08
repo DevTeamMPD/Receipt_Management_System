@@ -5,7 +5,7 @@ import { BUCKET, EXT, insertOrder, logOcrRun, readImage } from './orderCreate.js
 import { branchFromGroupName, lineClient, lineConfigured, verifyLineSignature } from './line.js';
 import { ocrStatus } from './ocr/handler.js';
 import { applyOcrSetting } from './ocrSetting.js';
-import { isBebeplayOrderForm } from './ocr/normalize.js';
+import { hasOrderContent, isBebeplayOrderForm } from './ocr/normalize.js';
 
 // รับรูปใบสั่งซื้อจากกลุ่ม LINE (บอทเงียบ ไม่ตอบในกลุ่ม)
 // webhook: ตรวจลายเซ็น → จดรูปลงกล่องรับรูป → ตอบ 200 ทันที → งานเบื้องหลังโหลดรูป + OCR
@@ -132,10 +132,12 @@ export async function processInboxItem(ctx, id) {
     await applyOcrSetting(ctx);
     const run = ocrStatus(ctx.env).configured ? await readImage(ctx, `data:${mime};base64,${bytes.toString('base64')}`) : null;
     const x = run?.x;
-    if (x && !isBebeplayOrderForm(x)) {
+    if (x && !(isBebeplayOrderForm(x) && hasOrderContent(x))) {
       await logOcrRun(ctx, null, ocrStatus(ctx.env).provider, run);
       try { await db.remove(auth.token, BUCKET, [imagePath]); } catch (e) { console.error('line image cleanup failed', e.code || e.status); }
-      const why = x.docType === 'order_form' ? `หัวกระดาษไม่ใช่ใบส่งซื้อสินค้า Bebeplay ("${x.formTitle || 'ไม่มีหัวกระดาษ'}")` : `ไม่ใช่ใบสั่งซื้อ (${x.docType})`;
+      const why = x.docType !== 'order_form' ? `ไม่ใช่ใบสั่งซื้อ (${x.docType})`
+        : !isBebeplayOrderForm(x) ? `หัวกระดาษไม่ใช่ใบสั่งซื้อ Bebeplay ("${x.formTitle || 'ไม่มีหัวกระดาษ'}")`
+          : 'ไม่พบข้อมูลลูกค้า/สินค้าบนรูป (อาจเป็นใบปลิวหรือรูปสินค้า)';
       await finish({ status: 'ignored', image_path: null, last_error: why.slice(0, 300) });
       return 'ignored';
     }

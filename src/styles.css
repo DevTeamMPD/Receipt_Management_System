@@ -167,8 +167,9 @@ legend { font-weight: 600; font-size: 17px; padding: 0 8px; color: var(--primary
 .date-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) 92px; gap: 8px; }
 .date-row select { padding: 0 6px; }
 
-.item-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.3fr) 44px; gap: 8px; margin-top: 8px; align-items: center; }
-.item-row input.sku { font-variant-numeric: tabular-nums; }
+.item-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 1fr) 72px minmax(0, 1.3fr) 44px; gap: 8px; margin-top: 8px; align-items: center; }
+.item-row input.sku, .item-row input.qty { font-variant-numeric: tabular-nums; }
+.item-row input.qty { text-align: center; padding: 0 6px; }
 .item-row input.sku.is-auto { background: #eefaf1; border-color: #6fbf8b; }
 .sku-hint { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; }
 .add { margin-top: 12px; }
@@ -290,7 +291,7 @@ legend { font-weight: 600; font-size: 17px; padding: 0 8px; color: var(--primary
 }
 @container frame (max-width: 600px) {
   .grid2 { grid-template-columns: minmax(0, 1fr); }
-  .item-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+  .item-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px; }
   .item-row input:first-child { grid-column: 1 / -1; }
   .item-row + .item-row { margin-top: 18px; }
   .item-row input.sku { grid-column: 1 / 3; }

@@ -175,6 +175,12 @@ test('items can be added and removed and are saved', async ({ page }) => {
   await page.getByLabel('สินค้า 2').fill('สินค้าใหม่');
   await expect(saved(page)).toBeVisible();
   expect(api.sb.db.items.filter(i => i.order_id === api.rows.todo.id).map(i => i.product)).toEqual(['คอกกั้นเด็ก', 'สินค้าใหม่']);
+  // จำนวนชิ้น: ว่างได้ (ไม่มีในใบเสร็จ) · พิมพ์ได้เฉพาะตัวเลข
+  await expect(page.getByLabel('จำนวน 2')).toHaveValue('');
+  await page.getByLabel('จำนวน 2').fill('2ก');
+  await expect(page.getByLabel('จำนวน 2')).toHaveValue('2');
+  await expect(saved(page)).toBeVisible();
+  await expect.poll(() => api.sb.db.items.filter(i => i.order_id === api.rows.todo.id).map(i => i.quantity)).toEqual([null, 2]);
 });
 
 test('Thai date field stores a Gregorian date and rejects impossible dates', async ({ page }) => {

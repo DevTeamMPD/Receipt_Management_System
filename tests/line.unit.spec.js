@@ -38,7 +38,9 @@ function world({ groups = { G1: 'Sales บางนา', G2: 'ทีมขาย
     }
     if (u.includes('generativelanguage')) {
       if (state.gemini === 'busy') return { ok: false, status: 503, json: async () => ({}) };
-      const raw = state.gemini === 'order' ? ORDER : state.gemini === 'otherForm' ? { ...ORDER, formTitle: 'ใบเสร็จรับเงิน ร้านตัวอย่าง' } : { ...ORDER, docType: 'other' };
+      const FLYER = { ...ORDER, billNumber: '', customerName: '', phone: '', address: '', subDistrict: '', district: '', province: '', postcode: '', items: [], total: '', orderDateText: '' };
+      const OLD = { ...ORDER, formTitle: 'ตัวอย่าง ใบรับรายการสั่งซื้อ Central x Bebeplay' };
+      const raw = { order: ORDER, otherForm: { ...ORDER, formTitle: 'ใบเสร็จรับเงิน ร้านตัวอย่าง' }, flyer: FLYER, oldForm: OLD }[state.gemini] || { ...ORDER, docType: 'other' };
       return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(raw) }] } }] }) };
     }
     return sb.fetchImpl(url, init);
@@ -97,6 +99,20 @@ test('a photo that is not an order form is dropped and its image deleted', async
   expect(w.sb.db.orders).toHaveLength(0);
   expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'ignored', image_path: null });
   expect(w.sb.db.removed).toEqual([expect.stringMatching(/^line\//)]);
+});
+
+test('the old form ("ใบรับรายการสั่งซื้อ Central x Bebeplay", no printed header) is still taken in', async () => {
+  const w = world({ gemini: 'oldForm' });
+  await post(w, [imageEvent('m10')]);
+  expect(w.sb.db.orders).toHaveLength(1);
+  expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'order' });
+});
+
+test('a flyer the model calls a Bebeplay order form, but with nothing filled in, is dropped', async () => {
+  const w = world({ gemini: 'flyer' });
+  await post(w, [imageEvent('m11')]);
+  expect(w.sb.db.orders).toHaveLength(0);
+  expect(w.sb.db.receipt_line_inbox[0]).toMatchObject({ status: 'ignored', image_path: null, last_error: expect.stringContaining('ใบปลิว') });
 });
 
 test('an order form whose header is not "ใบส่งซื้อสินค้า Bebeplay" is dropped too', async () => {

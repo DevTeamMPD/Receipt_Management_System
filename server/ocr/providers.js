@@ -28,7 +28,7 @@ function httpError(provider, status) {
 // โหมดสาธิต: ไม่ได้อ่านรูปจริง คืนข้อมูลสมมติเพื่อทดลอง flow
 export async function mockProvider({ base64 }) {
   const templates = [
-    { docType: 'order_form', billNumber: 'OD-DEMO-A1', orderDateText: '24/11/69', customerName: 'ลูกค้าสาธิต หนึ่ง', phone: '0800000011', address: '10/1 ซอยสาธิต ถนนตัวอย่าง', subDistrict: 'บางนา', district: 'บางนา', province: 'กรุงเทพมหานคร', postcode: '10260', shipDateText: '', items: [{ product: 'คอกกั้นเด็ก', size: 'L 6 ฟุต', color: 'ฟ้า' }], remark: '', total: '8900', posNumber: 'POS-DEMO-1', posTotal: '8900', uncertain: [] },
+    { docType: 'order_form', billNumber: 'OD-DEMO-A1', orderDateText: '24/11/69', customerName: 'ลูกค้าสาธิต หนึ่ง', phone: '0800000011', address: '10/1 ซอยสาธิต ถนนตัวอย่าง', subDistrict: 'บางนา', district: 'บางนา', province: 'กรุงเทพมหานคร', postcode: '10260', shipDateText: '', items: [{ product: 'คอกกั้นเด็ก', size: 'L 6 ฟุต', color: 'ฟ้า', qty: '1' }], remark: '', total: '8900', posNumber: 'POS-DEMO-1', posTotal: '8900', uncertain: [] },
     { docType: 'order_form', billNumber: 'OD-DEMO-B2', orderDateText: '24/11/2569', customerName: 'ลูกค้าสาธิต สอง', phone: '08100002', address: '22 ซอยสาธิต 2', subDistrict: 'ลาดพร้าว', district: 'ลาดพร้าว', province: 'กรุงเทพมหานคร', postcode: '1023', shipDateText: '28/11/69', items: [{ product: 'ตู้ Tidy 3 ตอน', size: '', color: 'ขาว' }, { product: 'เก้าอี้เปลไกว 2in1', size: '', color: 'น้ำตาล' }], remark: 'โทรก่อนส่ง', total: '5,490', posNumber: 'POS-DEMO-2', posTotal: '5190', uncertain: ['phone', 'postcode'] },
     { docType: 'order_form', billNumber: 'OD-DEMO-C3', orderDateText: '25/11/69', customerName: 'ลูกค้าสาธิต สาม', phone: '0800000033', address: '5 ซอยสาธิต 3', subDistrict: 'สวนใหญ่', district: 'เมืองนนทบุรี', province: 'นนทบุรี', postcode: '11000', shipDateText: '', items: [], remark: '', total: '1290', posNumber: '', posTotal: '', uncertain: ['address'] },
   ];
@@ -154,18 +154,18 @@ export async function geminiProvider({ base64, mime }, env, fetchImpl = fetch) {
 const DOC_TYPES = ['order_form', 'receipt_only', 'other'];
 const squash = v => String(v || '').toLowerCase().replace(/[\s\u200b.\-_]/g, '');
 const BRAND = /(bebeplay|เบเบ้เพลย์|บีบีเพลย์)/;
-const ORDER_HEAD = /ใบ\s*(?:ส่ง|สั่ง)\s*ซื้อ(?:\s*สินค้า)?/;
+const ORDER_HEAD = /ใบ\s*(?:ส่ง|สั่ง|รับ\s*รายการ\s*สั่ง)\s*ซื้อ(?:\s*สินค้า)?/;
 export function fixTyphoonFields(raw, ocrText) {
   const r = { ...(raw || {}) };
   const text = String(ocrText || '').replace(/<[^>]+>/g, ' ');
-  const head = text.slice(0, 600);
+  const head = text.slice(0, 1000); // แบบเก่า: หัวตาราง "ใบรับรายการสั่งซื้อ" อยู่ใต้กล่อง QR/วันที่/เลขบิล
   const headTitle = ORDER_HEAD.exec(head)?.[0].replace(/\s+/g, '');
   if (!DOC_TYPES.includes(r.docType)) {
     const d = `${r.docType || ''}`;
     r.docType = ORDER_HEAD.test(d) || headTitle ? 'order_form' : /ใบเสร็จ|receipt/i.test(d) ? 'receipt_only' : 'other';
   } else if (r.docType !== 'order_form' && headTitle) r.docType = 'order_form';
   const title = squash(r.formTitle);
-  if (headTitle && BRAND.test(squash(head)) && !(BRAND.test(title) && /ใบ(ส่ง|สั่ง)ซื้อ/.test(title))) {
+  if (headTitle && BRAND.test(squash(head)) && !(BRAND.test(title) && /ใบ(ส่ง|สั่ง|รับรายการสั่ง)ซื้อ/.test(title))) {
     r.formTitle = `${headTitle} Bebeplay`;
   }
   return r;

@@ -11,7 +11,7 @@ import { formatReceived, isJstOpen, isPending, isSendable, jstTotalDiffers, mont
 import { validate, warnings, fieldOrder } from './validation.js';
 import { fillSkus, skuKey } from './sku.js';
 
-const emptyItem = () => ({ product: '', size: '', color: '', sku: '' });
+const emptyItem = () => ({ product: '', size: '', color: '', qty: '', sku: '' });
 const LAYOUT_KEY = 'receipt-desk-layout-v1';
 const readPhone = () => { try { return localStorage.getItem(LAYOUT_KEY) === 'phone'; } catch { return false; } };
 const SAVE_DELAY_MS = 800;
@@ -451,6 +451,8 @@ export default function App() {
       next.skuAuto = false;
       const k = skuKey(next);
       if (k && value.trim()) { mem[k] = value.trim(); skuCleared.current.delete(`${current.id}|${k}`); } else if (k) skuCleared.current.add(`${current.id}|${k}`);
+    } else if (key === 'qty') {
+      // จำนวนไม่เกี่ยวกับ SKU
     } else if (!it.sku || it.skuAuto) {
       // แก้สินค้า/ขนาด/สี: SKU ที่ระบบเติมให้ (หรือยังว่าง) เปลี่ยนตามชุดใหม่ · SKU ที่คนพิมพ์เองไม่แตะ
       next.sku = mem[skuKey(next)] || '';
@@ -614,6 +616,8 @@ export default function App() {
                       <input aria-label={`สินค้า ${i + 1}`} placeholder="สินค้า" value={it.product} readOnly={locked} onChange={e => setItem(i, 'product', e.target.value)} />
                       <input aria-label={`ขนาด ${i + 1}`} placeholder="ขนาด" value={it.size} readOnly={locked} onChange={e => setItem(i, 'size', e.target.value)} />
                       <input aria-label={`สี ${i + 1}`} placeholder="สี" value={it.color} readOnly={locked} onChange={e => setItem(i, 'color', e.target.value)} />
+                      <input aria-label={`จำนวน ${i + 1}`} placeholder="จำนวน" className="qty" inputMode="numeric" maxLength={3} title="จำนวนชิ้นจากใบเสร็จ (ว่าง = ไม่มีในใบเสร็จ)"
+                        value={it.qty || ''} readOnly={locked} onChange={e => setItem(i, 'qty', e.target.value.replace(/\D/g, '').replace(/^0+/, ''))} />
                       <input aria-label={`SKU ${i + 1}`} placeholder="SKU" className={it.skuAuto && it.sku && !locked ? 'sku is-auto' : 'sku'} maxLength={100} autoCapitalize="characters" autoComplete="off" spellCheck={false}
                         value={it.sku || ''} title={it.sku || undefined} readOnly={locked} onChange={e => setItem(i, 'sku', e.target.value)} />
                       <button type="button" className="icon-btn danger" aria-label={`ลบรายการ ${i + 1}`} disabled={locked} onClick={() => update(current.id, 'items', current.items.filter((_, j) => j !== i))}><Trash2 size={18} /></button>
