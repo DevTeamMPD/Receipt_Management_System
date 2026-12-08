@@ -7,7 +7,8 @@ import LineGroups from './LineGroups.jsx';
 import OcrSettings from './OcrSettings.jsx';
 import { SelectAll, SendBar } from './JstBar.jsx';
 import JstSettings from './JstSettings.jsx';
-import { formatReceived, isJstOpen, isPending, isSendable, jstTotalDiffers, monthNames, money, statusLabels, thaiDate } from './data.js';
+import AreaField from './AreaField.jsx';
+import { formatReceived, isJstOpen, jstAddressLine, isPending, isSendable, jstTotalDiffers, monthNames, money, statusLabels, thaiDate } from './data.js';
 import { validate, warnings, fieldOrder } from './validation.js';
 import { fillSkus, skuKey } from './sku.js';
 
@@ -18,14 +19,16 @@ const SAVE_DELAY_MS = 800;
 const REFRESH_MS = 60_000;
 const REFRESH_QUEUE_MS = 15_000; // มีใบในคิว/บอทกำลังลง JST: รีเฟรชถี่ขึ้นให้เห็นผลเร็ว
 
-function TextField({ label, value, onChange, locked, error, unsure, className = '', hint, ...rest }) {
+// required = ดอกจันสีแดงหน้าชื่อช่อง (เหมือนหน้า POS ของ JST) · multiline = กล่องข้อความหลายบรรทัด
+function TextField({ label, value, onChange, locked, error, unsure, className = '', hint, required, multiline, ...rest }) {
   const id = useId();
   const errId = `${id}-e`;
+  const Tag = multiline ? 'textarea' : 'input';
   return <div className={`field ${className}`}>
-    <label htmlFor={id}>{label}{unsure && <span className="unsure"><TriangleAlert size={14} aria-hidden="true" />OCR ไม่แน่ใจ ตรวจกับรูป</span>}</label>
-    <input id={id} value={value} readOnly={locked} onChange={e => onChange(e.target.value)}
+    <label htmlFor={id}>{required && <span className="req" aria-hidden="true">*</span>}{label}{unsure && <span className="unsure"><TriangleAlert size={14} aria-hidden="true" />OCR ไม่แน่ใจ ตรวจกับรูป</span>}</label>
+    <Tag id={id} value={value} readOnly={locked} onChange={e => onChange(e.target.value)}
       aria-invalid={error ? 'true' : undefined} aria-describedby={error ? errId : undefined}
-      className={unsure && !error ? 'is-unsure' : ''} {...rest} />
+      className={unsure && !error ? 'is-unsure' : ''} {...(multiline ? { rows: 3 } : {})} {...rest} />
     {hint && !error && <p className="hint">{hint}</p>}
     {error && <p className="error" id={errId}><TriangleAlert size={14} aria-hidden="true" />{error}</p>}
   </div>;
@@ -591,28 +594,31 @@ export default function App() {
 
                   <fieldset><legend>ข้อมูลบิล</legend>
                     <div className="grid2">
-                      <TextField label="เลขที่บิล" value={current.billNumber} onChange={v => update(current.id, 'billNumber', v)} locked={locked} error={err('billNumber')} unsure={unsure('billNumber')} />
+                      <TextField label="เลขที่บิล" required value={current.billNumber} onChange={v => update(current.id, 'billNumber', v)} locked={locked} error={err('billNumber')} unsure={unsure('billNumber')} />
                       <ThaiDateField key={`${current.id}-od`} label="วันที่สั่งซื้อ" value={current.orderDate} onChange={v => update(current.id, 'orderDate', v)} locked={locked} error={err('orderDate')} />
-                      <TextField label="ยอดรวม (บาท)" inputMode="decimal" value={current.total} onChange={v => update(current.id, 'total', v.replace(/[^\d.]/g, ''))} locked={locked} error={err('total')} unsure={unsure('total')} className="amount"
+                      <TextField label="ยอดรวม (บาท)" required inputMode="decimal" value={current.total} onChange={v => update(current.id, 'total', v.replace(/[^\d.]/g, ''))} locked={locked} error={err('total')} unsure={unsure('total')} className="amount"
                         hint={Number(current.total) > 0 ? `= ฿${money(current.total)}` : undefined} />
-                    </div>
-                  </fieldset>
-
-                  <fieldset><legend>ข้อมูลลูกค้า</legend>
-                    <div className="grid2">
-                      <TextField label="ชื่อลูกค้า" value={current.customerName} onChange={v => update(current.id, 'customerName', v)} locked={locked} error={err('customerName')} unsure={unsure('customerName')} />
-                      <TextField label="เบอร์โทร" inputMode="tel" maxLength={10} value={current.phone} onChange={v => update(current.id, 'phone', v.replace(/\D/g, ''))} locked={locked} error={err('phone')} unsure={unsure('phone')} />
-                    </div>
-                  </fieldset>
-
-                  <fieldset><legend>ที่อยู่จัดส่ง</legend>
-                    <div className="grid2">
-                      <TextField label="ที่อยู่ (บ้านเลขที่ / ซอย / ถนน)" className="wide" value={current.address} onChange={v => update(current.id, 'address', v)} locked={locked} error={err('address')} unsure={unsure('address')} />
-                      <TextField label="แขวง / ตำบล" value={current.subDistrict} onChange={v => update(current.id, 'subDistrict', v)} locked={locked} error={err('subDistrict')} unsure={unsure('subDistrict')} />
-                      <TextField label="เขต / อำเภอ" value={current.district} onChange={v => update(current.id, 'district', v)} locked={locked} error={err('district')} unsure={unsure('district')} />
-                      <TextField label="จังหวัด" value={current.province} onChange={v => update(current.id, 'province', v)} locked={locked} error={err('province')} unsure={unsure('province')} />
-                      <TextField label="รหัสไปรษณีย์" inputMode="numeric" maxLength={5} value={current.postcode} onChange={v => update(current.id, 'postcode', v.replace(/\D/g, ''))} locked={locked} error={err('postcode')} unsure={unsure('postcode')} />
                       <ThaiDateField key={`${current.id}-sd`} label="วันที่ต้องการจัดส่งพิเศษ" optional value={current.shipDate} onChange={v => update(current.id, 'shipDate', v)} locked={locked} error={err('shipDate')} />
+                    </div>
+                  </fieldset>
+
+                  {/* เรียงช่องตามหน้า POS ของ JST: ชื่อผู้รับ → จังหวัด/เขต/แขวง → รายละเอียดที่อยู่ → เบอร์โทร → รหัสไปรษณีย์ */}
+                  <fieldset className="jst-like"><legend>ผู้รับและที่อยู่จัดส่ง</legend>
+                    <p className="hint jst-like-note">เรียงช่องแบบเดียวกับหน้า POS ของ JST</p>
+                    <div className="stack">
+                      <TextField label="ชื่อผู้รับ (ชื่อลูกค้า)" required value={current.customerName} onChange={v => update(current.id, 'customerName', v)} locked={locked} error={err('customerName')} unsure={unsure('customerName')} />
+                      <AreaField key={`${current.id}-area`} province={current.province} district={current.district} subDistrict={current.subDistrict} postcode={current.postcode} locked={locked}
+                        error={err('province') || err('district') || err('subDistrict')} unsure={unsure('province') || unsure('district') || unsure('subDistrict')}
+                        onPick={a => Object.entries(a).forEach(([k, v]) => { if (v !== undefined && v !== current[k]) update(current.id, k, v); })} />
+                      <TextField label="รายละเอียดที่อยู่ (บ้านเลขที่ / หมู่บ้าน / ซอย / ถนน)" required multiline value={current.address} onChange={v => update(current.id, 'address', v.replace(/\n/g, ' '))} locked={locked} error={err('address')} unsure={unsure('address')} />
+                      <div className="grid2">
+                        <TextField label="เบอร์โทรศัพท์" required inputMode="tel" maxLength={10} value={current.phone} onChange={v => update(current.id, 'phone', v.replace(/\D/g, ''))} locked={locked} error={err('phone')} unsure={unsure('phone')} />
+                        <TextField label="รหัสไปรษณีย์" required inputMode="numeric" maxLength={5} value={current.postcode} onChange={v => update(current.id, 'postcode', v.replace(/\D/g, ''))} locked={locked} error={err('postcode')} unsure={unsure('postcode')} />
+                      </div>
+                      {current.address && current.province && <div className="jst-preview" aria-live="polite">
+                        <span className="label">ที่อยู่ที่จะกรอกใน JST</span>
+                        <p>{jstAddressLine(current)}</p>
+                      </div>}
                     </div>
                   </fieldset>
 

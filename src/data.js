@@ -35,3 +35,11 @@ export function formatReceived(iso, now = new Date()) {
   const day = x => x.toLocaleDateString('en-CA', tz);
   return day(d) === day(now) ? time : `${d.toLocaleDateString('th-TH', { ...tz, day: 'numeric', month: 'short' })} ${time}`;
 }
+
+// ที่อยู่ที่บอทกรอกในช่อง "รายละเอียดที่อยู่" ของ JST — ใช้ร่วมกันทั้งหน้าเว็บ (แสดงตัวอย่าง) และบอท (worker/src/queue.js)
+export function jstAddressLine({ address, subDistrict, district, province, postcode }) {
+  const area = province === 'กรุงเทพมหานคร'
+    ? `แขวง${subDistrict} เขต${district} ${province}`
+    : `ต.${subDistrict} อ.${district} จ.${province}`;
+  return `${address} ${area} ${postcode}`;
+}

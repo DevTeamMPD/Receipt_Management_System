@@ -4,6 +4,7 @@
 import { supabase } from '../../server/supabase.js';
 import { tokenExpiry } from '../../server/session.js';
 import { ORDER_SELECT, jstCustomerFor } from '../../server/orders.js';
+import { jstAddressLine } from '../../src/data.js';
 import { DEFAULT_SALESPERSON } from '../../server/jst.js';
 
 export const STALE_MS = 10 * 60 * 1000;
@@ -164,10 +165,6 @@ export async function release(ctx, row, reason) {
 // ข้อมูลที่บอทกรอกในหน้า POS ของ JST
 export function buildJstOrder(row, salesperson) {
   const items = (row.receipt_order_items || []).slice().sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  const bkk = row.province === 'กรุงเทพมหานคร';
-  const area = bkk
-    ? `แขวง${row.sub_district} เขต${row.district} ${row.province}`
-    : `ต.${row.sub_district} อ.${row.district} จ.${row.province}`;
   return {
     customer: jstCustomerFor(row.branch, row.branch_jst_customer),
     skus: items.map(i => String(i.sku || '').trim()),
@@ -175,7 +172,7 @@ export function buildJstOrder(row, salesperson) {
     qtys: items.map(i => (Number.isInteger(i.quantity) && i.quantity > 0 ? i.quantity : 1)),
     receiver: row.customer_name,
     region: { province: row.province, district: row.district, subDistrict: row.sub_district },
-    addressLine: `${row.address} ${area} ${row.postcode}`,
+    addressLine: jstAddressLine({ address: row.address, subDistrict: row.sub_district, district: row.district, province: row.province, postcode: row.postcode }),
     phone: row.phone,
     postcode: row.postcode,
     remark: `${row.code} · บิล ${row.bill_number}${row.remark ? ` · ${row.remark}` : ''}`,

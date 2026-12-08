@@ -38,4 +38,4 @@ export function warnings(r) {
   return out;
 }
 
-export const fieldOrder = ['billNumber', 'orderDate', 'total', 'customerName', 'phone', 'address', 'subDistrict', 'district', 'province', 'postcode', 'shipDate'];
+export const fieldOrder = ['billNumber', 'orderDate', 'total', 'shipDate', 'customerName', 'province', 'district', 'subDistrict', 'address', 'phone', 'postcode'];
