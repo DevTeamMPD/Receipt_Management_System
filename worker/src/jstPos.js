@@ -181,26 +181,34 @@ async function pickCustomer(page, f, name) {
   await f.locator('#goods_search').waitFor({ state: 'visible', timeout: 15_000 });
 }
 
-async function addSkus(page, f, skus) {
-  for (const sku of skus) {
-    await closeToasts(page);
-    const before = await cartQty(f);
-    await f.locator('#goods_search').fill(sku);
-    await f.locator('#goods_search').press('Enter');
-    const end = Date.now() + 10_000;
-    for (;;) {
-      await page.waitForTimeout(500);
-      if (await cartQty(f) === before + 1) {
-        if (!(await cartHasSku(f, sku))) throw new JstError(`JST ใส่สินค้าอื่นแทน SKU ${sku} — ตรวจรหัสสินค้า`, { manual: true });
-        break;
+// สแกน SKU ซ้ำตามจำนวนชิ้น — ทุกครั้งต้องเห็นจำนวนรวมในตะกร้าเพิ่ม 1 (สแกนสินค้าเดิมซ้ำ = JST บวกจำนวนในแถวเดิม)
+export async function addSkus(page, f, skus, qtys = skus.map(() => 1)) {
+  for (const [n, sku] of skus.entries()) {
+    for (let k = 0; k < qtys[n]; k += 1) {
+      await closeToasts(page);
+      const before = await cartQty(f);
+      await f.locator('#goods_search').fill(sku);
+      await f.locator('#goods_search').press('Enter');
+      const end = Date.now() + 10_000;
+      for (;;) {
+        await page.waitForTimeout(500);
+        if (await cartQty(f) === before + 1) {
+          if (!(await cartHasSku(f, sku))) throw new JstError(`JST ใส่สินค้าอื่นแทน SKU ${sku} — ตรวจรหัสสินค้า`, { manual: true });
+          break;
+        }
+        const err = await errorToast(page, f);
+        if (/sku/i.test(err) || /ไม่พบ/.test(err)) throw new JstError(`ไม่พบ SKU ${sku} ใน JST`, { manual: true });
+        if (Date.now() > end) {
+          // ชิ้นที่ 2 ขึ้นไปไม่เพิ่ม = JST ไม่บวกจำนวนเมื่อสแกนซ้ำ — ลองใหม่ก็ไม่ช่วย ให้คนลงจำนวนเอง
+          if (k > 0) throw new JstError(`JST ไม่เพิ่มจำนวน SKU ${sku} เมื่อสแกนซ้ำ (ต้องการ ${qtys[n]} ชิ้น) — ลงจำนวนเอง`, { manual: true });
+          throw new JstError(`ใส่ SKU ${sku} แล้วตะกร้าไม่เปลี่ยน`);
+        }
       }
-      const err = await errorToast(page, f);
-      if (/sku/i.test(err) || /ไม่พบ/.test(err)) throw new JstError(`ไม่พบ SKU ${sku} ใน JST`, { manual: true });
-      if (Date.now() > end) throw new JstError(`ใส่ SKU ${sku} แล้วตะกร้าไม่เปลี่ยน`);
     }
   }
+  const want = qtys.reduce((a, b) => a + b, 0);
   const qty = await cartQty(f);
-  if (qty !== skus.length) throw new JstError(`จำนวนสินค้าในตะกร้าไม่ตรง (ได้ ${qty} ต้องการ ${skus.length})`, { manual: true });
+  if (qty !== want) throw new JstError(`จำนวนสินค้าในตะกร้าไม่ตรง (ได้ ${qty} ต้องการ ${want})`, { manual: true });
 }
 
 async function chooseSalesperson(page, f, who) {
@@ -265,6 +273,8 @@ function orderNoFrom(json) {
 // dryRun: ทำทุกขั้นแต่ไม่กดยืนยัน (เก็บภาพหน้าจอไว้ที่ shotPath ถ้าให้มา)
 export async function enterOrder(page, order, { onStep, dryRun = false, shotPath = '', log = () => {} }) {
   if (!order.skus.length || order.skus.some(s => !s)) throw new JstError('ใบนี้มีรายการที่ไม่มี SKU', { manual: true });
+  const qtys = order.skus.map((_, n) => (Number.isInteger(order.qtys?.[n]) && order.qtys[n] > 0 ? order.qtys[n] : 1));
+  if (qtys.some(q => q > 99)) throw new JstError('จำนวนสินค้าเกิน 99 ชิ้นต่อรายการ — ตรวจช่องจำนวน', { manual: true });
   await page.goto(HOME_URL, { waitUntil: 'networkidle' }); // เริ่มหน้า POS ใหม่ทุกใบ (ตะกร้าว่าง)
   assertSession(page);
   await dismissPopups(page);
@@ -274,7 +284,7 @@ export async function enterOrder(page, order, { onStep, dryRun = false, shotPath
   await onStep('customer');
   await pickCustomer(page, f, order.customer);
   await onStep('items');
-  await addSkus(page, f, order.skus);
+  await addSkus(page, f, order.skus, qtys);
 
   await onStep('calculate');
   await f.locator('#payBtn').click();

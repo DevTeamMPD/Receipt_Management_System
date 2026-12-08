@@ -616,7 +616,7 @@ export default function App() {
                       <input aria-label={`สินค้า ${i + 1}`} placeholder="สินค้า" value={it.product} readOnly={locked} onChange={e => setItem(i, 'product', e.target.value)} />
                       <input aria-label={`ขนาด ${i + 1}`} placeholder="ขนาด" value={it.size} readOnly={locked} onChange={e => setItem(i, 'size', e.target.value)} />
                       <input aria-label={`สี ${i + 1}`} placeholder="สี" value={it.color} readOnly={locked} onChange={e => setItem(i, 'color', e.target.value)} />
-                      <input aria-label={`จำนวน ${i + 1}`} placeholder="จำนวน" className="qty" inputMode="numeric" maxLength={3} title="จำนวนชิ้นจากใบเสร็จ (ว่าง = ไม่มีในใบเสร็จ)"
+                      <input aria-label={`จำนวน ${i + 1}`} placeholder="จำนวน" className="qty" inputMode="numeric" maxLength={3} title="จำนวนชิ้นจากใบเสร็จ — บอทใส่ใน JST ตามจำนวนนี้ (ว่าง = 1 ชิ้น)"
                         value={it.qty || ''} readOnly={locked} onChange={e => setItem(i, 'qty', e.target.value.replace(/\D/g, '').replace(/^0+/, ''))} />
                       <input aria-label={`SKU ${i + 1}`} placeholder="SKU" className={it.skuAuto && it.sku && !locked ? 'sku is-auto' : 'sku'} maxLength={100} autoCapitalize="characters" autoComplete="off" spellCheck={false}
                         value={it.sku || ''} title={it.sku || undefined} readOnly={locked} onChange={e => setItem(i, 'sku', e.target.value)} />

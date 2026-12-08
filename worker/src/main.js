@@ -39,7 +39,7 @@ export async function runOnce({ queue, getPage, enterOrder = realEnterOrder, isM
   const row = dryRun ? await peekNext(queue) : await claimNext(queue);
   if (!row) { if (dryRun) log('dry-run: ไม่มีใบในคิว'); return 'idle'; }
   const order = buildJstOrder(row, await loadSalesperson(queue));
-  log(`${dryRun ? 'dry-run' : 'start'} ${row.code} (${order.skus.length} รายการ)`);
+  log(`${dryRun ? 'dry-run' : 'start'} ${row.code} (${order.skus.length} รายการ ${(order.qtys || []).reduce((a, b) => a + b, 0) || order.skus.length} ชิ้น)`);
   try {
     const res = await enterOrder(page, order, { dryRun, log, shotPath: dryRun ? join(LOG_DIR, `dry-${row.code}.png`) : '', onStep: dryRun ? async () => {} : s => setStep(queue, row, s) });
     if (dryRun) { log(`dry-run ${row.code}: กรอกครบ ยอด ${res.total} (ไม่ได้กดยืนยัน)`); return 'done'; }

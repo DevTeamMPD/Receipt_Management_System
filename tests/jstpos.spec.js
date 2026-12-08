@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { JstError, cartHasSku, clickExactCustomer } from '../worker/src/jstPos.js';
+import { JstError, addSkus, cartHasSku, clickExactCustomer } from '../worker/src/jstPos.js';
 
 // ทดสอบตัวช่วยของบอทกับหน้า HTML จำลองที่มีโครงสร้างเหมือนหน้า POS ของ JST (ไม่แตะ JST จริง)
 const NAME = 'สรรพสินค้าเซ็นทรัล (สาขาขอนแก่น)';
@@ -56,4 +56,35 @@ test('JST success message after confirm is read as success with the booking numb
   expect(readSubmitMessage('บันทึกสำเร็จ')).toEqual({ ok: true, orderNo: '' });
   expect(readSubmitMessage('กรุณาเลือกลูกค้าก่อน')).toEqual({ ok: false, orderNo: '' });
   expect(readSubmitMessage('')).toEqual({ ok: false, orderNo: '' });
+});
+
+// ตะกร้าจำลอง: สแกน SKU = เพิ่มแถวใหม่ หรือบวกจำนวนในแถวเดิม (stack=false จำลอง JST ที่ไม่บวกจำนวนเมื่อสแกนซ้ำ)
+const cartPage = (stack = true) => `
+  <input id="goods_search"><table id="cart"></table><div class="f-big">จำนวน:<span id="n">0</span></div>
+  <script>
+    const rows = {};
+    document.getElementById('goods_search').addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const sku = e.target.value;
+      if (rows[sku] && !${stack}) return;
+      if (!rows[sku]) { const tr = document.createElement('tr'); tr.innerHTML = '<td>' + sku + '</td><td><input value="0"></td>'; document.getElementById('cart').append(tr); rows[sku] = tr; }
+      const q = rows[sku].querySelector('input'); q.value = String(Number(q.value) + 1);
+      document.getElementById('n').textContent = [...document.querySelectorAll('#cart input')].reduce((a, i) => a + Number(i.value), 0);
+    });
+  </script>`;
+
+test('each SKU is scanned as many times as its quantity and the cart total is checked', async ({ page }) => {
+  await page.setContent(cartPage());
+  await addSkus(page, page.mainFrame(), ['A-1', 'B-2'], [2, 1]);
+  expect(await page.locator('#n').textContent()).toBe('3');
+  expect(await page.locator('#cart input').evaluateAll(es => es.map(e => e.value))).toEqual(['2', '1']);
+});
+
+test('when JST does not add up a repeated scan, the order is left for a person to enter the quantity', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.setContent(cartPage(false));
+  const e = await addSkus(page, page.mainFrame(), ['A-1'], [2]).catch(x => x);
+  expect(e).toBeInstanceOf(JstError);
+  expect(e.manual).toBe(true);
+  expect(e.message).toContain('ลงจำนวนเอง');
 });
