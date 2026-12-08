@@ -528,3 +528,26 @@ test('an order with several photos (form + receipt sent separately) lets staff s
   await expect(img).toHaveAttribute('src', /line\/receipt\.jpg/);
   await expect(page.getByRole('button', { name: 'รูปที่ 2' })).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('the address is filled in JST order: pick จังหวัด/เขต/แขวง from a search (fills the postcode), or type it with slashes', async ({ page }) => {
+  const api = await open(page);
+  const area = page.getByRole('combobox', { name: 'จังหวัด / เขต / แขวง' });
+  await expect(area).toHaveValue('กรุงเทพมหานคร / บางนา / บางนา');
+  await area.fill('คันนายาว');
+  await page.getByRole('option', { name: /รามอินทรา/ }).click();
+  await expect(area).toHaveValue('กรุงเทพมหานคร / คันนายาว / รามอินทรา');
+  await expect(page.getByLabel('รหัสไปรษณีย์')).toHaveValue('10230');
+  await expect(page.locator('.jst-preview')).toContainText('แขวงรามอินทรา เขตคันนายาว กรุงเทพมหานคร 10230');
+  await expect(saved(page)).toBeVisible();
+  expect(api.sb.db.orders.find(o => o.id === api.rows.todo.id)).toMatchObject({ province: 'กรุงเทพมหานคร', district: 'คันนายาว', sub_district: 'รามอินทรา', postcode: '10230' });
+  // ค้นด้วยรหัสไปรษณีย์ แล้วกด Enter เลือกตัวแรก
+  await area.fill('40000');
+  await expect(page.getByRole('option').filter({ hasText: 'ขอนแก่น' }).first()).toBeVisible();
+  await area.press('Enter');
+  await expect(area).toHaveValue(/^ขอนแก่น \/ เมืองขอนแก่น \//);
+  // พิมพ์เองแบบ JST: จังหวัด/เขต/แขวง
+  await area.fill('ชลบุรี/บางละมุง/นาเกลือ');
+  await page.getByLabel('ชื่อผู้รับ').click();
+  await expect(area).toHaveValue('ชลบุรี / บางละมุง / นาเกลือ');
+  await expect(page.locator('.jst-preview')).toContainText('ต.นาเกลือ อ.บางละมุง จ.ชลบุรี');
+});
