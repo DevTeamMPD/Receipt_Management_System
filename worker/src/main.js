@@ -1,5 +1,6 @@
 // บอทส่งใบสั่งซื้อเข้า JST — รันต่อเนื่องบนเครื่องออฟฟิศ (Task Scheduler) วนทุก ~60 วินาที:
-// heartbeat → เก็บกวาดใบที่ค้าง → หลบงาน JST ตอนเช้า → ล็อกอิน JST → หยิบ 1 ใบ → กรอกหน้า POS → รายงานผล
+// หลบงาน JST ตอนเช้า → เก็บกวาดใบที่ค้าง → ดูคิว → (มีใบเท่านั้น) เปิดเบราว์เซอร์ ล็อกอิน JST → หยิบ 1 ใบ → กรอกหน้า POS → รายงานผล
+// คิวว่าง = heartbeat แล้วปิดเบราว์เซอร์ — ระหว่างรอมีแค่ node ตัวนี้ที่เช็กคิว
 //   node --env-file=.env src/main.js [--once] [--dry-run] [--headed]
 // --dry-run: ดูใบถัดไปในคิวโดยไม่หยิบ กรอกครบทุกช่องแต่ไม่กดยืนยัน แคปหน้าจอไว้ใน logs/ และไม่เขียนอะไรลงฐานข้อมูล
 import { execFile } from 'node:child_process';
@@ -30,14 +31,18 @@ async function failShot(page, code) {
 }
 
 // คืนค่า: 'paused' | 'login_failed' | 'idle' | 'done' | 'failed' | 'session_lost'
-export async function runOnce({ queue, getPage, enterOrder = realEnterOrder, isMorningJobRunning: paused = isMorningJobRunning, log = console.log, dryRun = false }) {
-  if (await paused()) { if (!dryRun) await heartbeat(queue); log('paused: งาน JST ตอนเช้ากำลังรัน'); return 'paused'; }
-  // heartbeat หลังล็อกอิน JST ได้เท่านั้น — ล็อกอินไม่ได้ หน้าเว็บต้องขึ้นว่าบอทออฟไลน์
+// เบราว์เซอร์เปิดเฉพาะตอนมีใบในคิว: ไม่มีงาน (คิวว่าง/หลบงานเช้า) = เรียก onIdle ให้ปิดเบราว์เซอร์ เหลือแต่ตัวเช็กคิว
+export async function runOnce({ queue, getPage, onIdle = async () => {}, enterOrder = realEnterOrder, isMorningJobRunning: paused = isMorningJobRunning, log = console.log, dryRun = false }) {
+  if (await paused()) { if (!dryRun) await heartbeat(queue); await onIdle(); log('paused: งาน JST ตอนเช้ากำลังรัน'); return 'paused'; }
+  if (!dryRun) await recoverStale(queue); // ก่อนดูคิว — ใบที่ค้างอาจถูกคืนเข้าคิวในรอบนี้
+  const waiting = await peekNext(queue);
+  if (!waiting) { if (dryRun) log('dry-run: ไม่มีใบในคิว'); else await heartbeat(queue); await onIdle(); return 'idle'; }
+  // มีใบรอ: heartbeat หลังล็อกอิน JST ได้เท่านั้น — ล็อกอินไม่ได้ หน้าเว็บต้องขึ้นว่าบอทออฟไลน์
   let page;
   try { page = await getPage(); } catch (e) { log(`JST login failed: ${e?.name || 'Error'} ${String(e?.message || '').slice(0, 120)}`); return 'login_failed'; }
-  if (!dryRun) { await heartbeat(queue); await recoverStale(queue); }
-  const row = dryRun ? await peekNext(queue) : await claimNext(queue);
-  if (!row) { if (dryRun) log('dry-run: ไม่มีใบในคิว'); return 'idle'; }
+  if (!dryRun) await heartbeat(queue);
+  const row = dryRun ? waiting : await claimNext(queue);
+  if (!row) return 'idle'; // ถูกยกเลิกระหว่างล็อกอิน — รอบหน้าคิวว่างแล้วจึงปิดเบราว์เซอร์
   const order = buildJstOrder(row, await loadSalesperson(queue));
   log(`${dryRun ? 'dry-run' : 'start'} ${row.code} (${order.skus.length} รายการ ${(order.qtys || []).reduce((a, b) => a + b, 0) || order.skus.length} ชิ้น)`);
   try {
@@ -79,11 +84,24 @@ async function main() {
   const log = logger();
   const { chromium } = await import('playwright');
   const queue = await createQueue({ env: process.env });
-  const browser = await chromium.launch({ headless: !args.has('--headed') });
-  // เบราว์เซอร์ตาย = ออกจากโปรแกรม ให้ Task Scheduler เปิดใหม่ (ไม่ค้างอยู่โดยทำงานไม่ได้)
-  browser.on('disconnected', () => { log('browser disconnected — exit for restart'); process.exit(1); });
+  let browser = null;
   let page = null;
+  // คิวว่าง = ปิดเบราว์เซอร์ (คืน RAM) — เปิดใหม่และล็อกอิน JST อีกครั้งเมื่อมีใบเข้าคิว
+  const closeBrowser = async () => {
+    if (!browser) return;
+    const b = browser;
+    browser = null; page = null;
+    b.removeAllListeners('disconnected');
+    await b.close().catch(() => {});
+    log('browser closed (no work)');
+  };
   const getPage = async () => {
+    if (!browser) {
+      browser = await chromium.launch({ headless: !args.has('--headed') });
+      // เบราว์เซอร์ตายกลางงาน = ออกจากโปรแกรม ให้ Task Scheduler เปิดใหม่ (ไม่ค้างอยู่โดยทำงานไม่ได้)
+      browser.on('disconnected', () => { log('browser disconnected — exit for restart'); process.exit(1); });
+      log('browser opened');
+    }
     if (page && !page.isClosed() && await isLoggedIn(page)) return page;
     if (page && !page.isClosed()) await page.close().catch(() => {});
     page = await browser.newPage({ viewport: { width: 1920, height: 1000 } });
@@ -99,13 +117,13 @@ async function main() {
   try {
     for (;;) {
       let r;
-      try { r = await runOnce({ queue, getPage, log, dryRun }); } catch (e) { log(`cycle error: ${e?.name || 'Error'} ${e?.code || e?.status || ''}`); r = 'failed'; }
+      try { r = await runOnce({ queue, getPage, onIdle: closeBrowser, log, dryRun }); } catch (e) { log(`cycle error: ${e?.name || 'Error'} ${e?.code || e?.status || ''}`); r = 'failed'; }
       loginFails = r === 'login_failed' ? loginFails + 1 : 0;
       if (loginFails >= MAX_LOGIN_FAILS) { log(`JST login failed ${MAX_LOGIN_FAILS} times in a row — exit (check JST_USERNAME/JST_PASSWORD)`); process.exitCode = 1; break; }
       if (args.has('--once')) break;
       if (r !== 'done' && r !== 'session_lost') await new Promise(res => setTimeout(res, poll)); // เสร็จหนึ่งใบ/เพิ่งหลุด = ทำต่อทันที
     }
-  } finally { browser.removeAllListeners('disconnected'); await browser.close(); }
+  } finally { await closeBrowser(); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
