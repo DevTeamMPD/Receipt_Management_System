@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { LostClaimError, buildJstOrder, claimNext, createQueue, heartbeat, loadSalesperson, peekNext, recoverStale, release, report, setStep } from './queue.js';
 import { JstError, SessionLostError, dismissPopups, enterOrder as realEnterOrder, isLoggedIn, loginJst } from './jstPos.js';
+import jstLock from './jstLock.cjs'; // คิว JST ร่วมทั้งเครื่อง (สำเนาจาก dashboard/automation/src/jst_lock.js)
 
 const LOG_DIR = join(import.meta.dirname, '..', 'logs');
 const KEEP_DAYS = 30;
@@ -117,7 +118,10 @@ async function main() {
   try {
     for (;;) {
       let r;
-      try { r = await runOnce({ queue, getPage, onIdle: closeBrowser, log, dryRun }); } catch (e) { log(`cycle error: ${e?.name || 'Error'} ${e?.code || e?.status || ''}`); r = 'failed'; }
+      // ต่อคิวกับงาน JST อื่นในเครื่อง (งานตอนเช้า, กดรันเอง, MRP) — รอได้ 1 รอบ poll ไม่ว่างก็ถือเป็น paused แล้วลองรอบหน้า
+      const unlock = await jstLock.acquireJstLock({ name: 'receipt-desk', waitMinutes: Math.max(1, poll / 60_000), log });
+      try { r = await runOnce({ queue, getPage, onIdle: closeBrowser, log, dryRun, ...(unlock ? {} : { isMorningJobRunning: async () => true }) }); } catch (e) { log(`cycle error: ${e?.name || 'Error'} ${e?.code || e?.status || ''}`); r = 'failed'; }
+      finally { if (unlock) await unlock(); }
       loginFails = r === 'login_failed' ? loginFails + 1 : 0;
       if (loginFails >= MAX_LOGIN_FAILS) { log(`JST login failed ${MAX_LOGIN_FAILS} times in a row — exit (check JST_USERNAME/JST_PASSWORD)`); process.exitCode = 1; break; }
       if (args.has('--once')) break;
