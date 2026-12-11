@@ -179,11 +179,38 @@ test('runOnce pauses while the morning JST job runs and claims nothing', async (
   expect(r.jst_status).toBe('queued');
 });
 
-test('runOnce is idle when nothing is queued, and still writes the heartbeat', async () => {
-  const { sb, deps } = await loop();
+test('runOnce is idle when nothing is queued: heartbeat only, no browser, and the browser is released', async () => {
+  let opened = 0, released = 0;
+  const { sb, deps } = await loop({ getPage: async () => { opened += 1; return { fake: true }; }, onIdle: async () => { released += 1; } });
   sb.db.receipt_settings = [];
   expect(await runOnce(deps)).toBe('idle');
   expect(sb.db.receipt_settings.map(r => r.key)).toEqual(['jst_bot_heartbeat']);
+  expect([opened, released]).toEqual([0, 1]);
+});
+
+test('the browser is opened only while something is queued, and released once the queue is empty', async () => {
+  let opened = 0, released = 0;
+  const { add, deps } = await loop({ getPage: async () => { opened += 1; return { fake: true }; }, onIdle: async () => { released += 1; } });
+  add();
+  expect(await runOnce(deps)).toBe('done');
+  expect([opened, released]).toEqual([1, 0]);
+  expect(await runOnce(deps)).toBe('idle');
+  expect([opened, released]).toEqual([1, 1]);
+});
+
+test('a stale order requeued in this cycle is picked up in the same cycle', async () => {
+  const { add, deps } = await loop();
+  const r = add({ jst_status: 'running', jst_step: 'items', jst_started_at: at(-11 * MIN), updated_at: at(-11 * MIN), jst_attempts: 0 });
+  expect(await runOnce(deps)).toBe('done');
+  expect(r).toMatchObject({ jst_status: 'succeeded', jst_attempts: 1 });
+});
+
+test('the morning pause releases the browser', async () => {
+  let released = 0;
+  const { add, deps } = await loop({ isMorningJobRunning: async () => true, onIdle: async () => { released += 1; } });
+  add();
+  expect(await runOnce(deps)).toBe('paused');
+  expect(released).toBe(1);
 });
 
 test('runOnce reports success with the built JST order', async () => {
